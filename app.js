@@ -116,12 +116,13 @@ function card(task) {
 }
 function board() {
   const p = selectedProject();
-  if (!TMS.can(state, actor, "view", project)) return heading("403 · Access denied", "Choose a project granted to this demo identity.");
+  const preview = button("Try 403 preview", "preview-denial");
+  if (!TMS.can(state, actor, "view", project)) return heading("403 · Access denied", "Choose a project granted to this demo identity.", preview);
   const tasks = state.tasks.filter(t => t.project === project && !t.parent);
   const filtered = tasks.filter(t => (!mine || t.assignee === actor) && (t.title + " " + t.id + " " + personName(t.assignee)).toLowerCase().includes(query.toLowerCase()));
   const add = TMS.can(state, actor, "create", project) ? button("+ New task", "new", "", "primary") : "";
   return `<div class="project-label"><span class="project-icon ${p.color}">${p.id[0]}</span>${html(p.customer)} <span class="muted">/</span> ${p.id}</div>
-    ${heading(html(p.name), "Track work from assignment through QA and closure.", add)}
+    ${heading(html(p.name), "Track work from assignment through QA and closure.", `<div class="inline board-actions">${preview}${add}</div>`)}
     <div class="metrics">
       ${[["Total tasks", tasks.length, "▦", "violet"], ["In progress", tasks.filter(t => t.status === "In progress").length, "◷", "blue"], ["QA pending", state.tasks.filter(t => t.project === project && t.outcome === "Pending").length, "◇", "amber"], ["Done", tasks.filter(t => t.status === "Done").length, "✓", "green"]].map(([label, number, icon, tone]) => `<div class="metric"><span class="metric-icon ${tone}" aria-hidden="true">${icon}</span><div><span>${label}</span><strong>${number}</strong></div></div>`).join("")}
     </div>
@@ -288,6 +289,10 @@ const actions = {
     render();
   },
   tab(value) { tab = value; render(); },
+  "preview-denial"() {
+    const restricted = projects.find(p => !TMS.can(state, actor, "view", p.id));
+    TMS.requireAccess(state, actor, "view", restricted?.id ?? "DEMO-RESTRICTED");
+  },
   new() { taskForm(); },
   task: openTask,
   edit(value) { taskForm(byId(value)); },

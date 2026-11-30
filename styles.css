@@ -66,6 +66,7 @@ main { max-width: 1520px; margin: auto; padding: clamp(1rem, 3vw, 2.6rem); }
 .heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.55rem; }
 .heading p { margin-top: .45rem; color: var(--muted); }
 .heading > button { flex: none; }
+.board-actions { flex: none; flex-wrap: wrap; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: .85rem; margin-bottom: 1.55rem; }
 .metric { display: flex; align-items: center; gap: .75rem; padding: .95rem; background: var(--surface); border: 1px solid var(--line); border-radius: .8rem; min-height: 5.5rem; }
 .metric-icon { width: 2.45rem; height: 2.45rem; font-size: 1.2rem; }
