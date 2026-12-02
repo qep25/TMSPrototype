@@ -2,17 +2,26 @@
 
 const TMS = (() => {
   const people = {
-    danial: { name: "Danial", role: "Member", initials: "DA", color: "blue" },
-    aina: { name: "Aina", role: "PM", initials: "AI", color: "rose" },
-    sara: { name: "Sara", role: "QA", initials: "SA", color: "violet" },
-    imran: { name: "Imran", role: "Viewer", initials: "IM", color: "green" },
-    admin: { name: "Alex", role: "Admin", initials: "AL", color: "amber" }
+    danial: { name: "Person 1", role: "Member", initials: "P1", color: "blue" },
+    aina: { name: "Person 2", role: "PM", initials: "P2", color: "rose" },
+    sara: { name: "Person 3", role: "QA", initials: "P3", color: "violet" },
+    imran: { name: "Person 4", role: "Viewer", initials: "P4", color: "green" },
+    admin: { name: "Person 5", role: "Admin", initials: "P5", color: "amber" },
+    gabby: { name: "Person 6", role: "Member", initials: "P6", color: "green" }
   };
   const projects = [
-    { id: "TMS", name: "Tasks Management System", customer: "Penril Internal", color: "violet" },
-    { id: "MOB", name: "Mobile Workspace", customer: "Penril Internal", color: "blue" },
-    { id: "OPS", name: "Operations Portal", customer: "Northstar Labs", color: "amber" }
+    { id: "TMS", name: "Project 1", customer: "Penril Internal", color: "violet" },
+    { id: "MOB", name: "Project 2", customer: "Penril Internal", color: "blue" },
+    { id: "OPS", name: "Project 3", customer: "Northstar Labs", color: "amber" }
   ];
+  const clientNames = ["Maybank Malaysia", "Maybank Indonesia", "BSN", "Agro", "Al Rajhi", "HFH", "EPF"];
+  const sampleProjects = [
+    { id: "MBB", name: "Project 4", customer: "Maybank Malaysia", color: "rose" },
+    { id: "CAS", name: "Project 5", customer: "Penril Internal", color: "violet" },
+    { id: "BSN", name: "Project 6", customer: "BSN", color: "blue" },
+    { id: "AGRO", name: "Project 7", customer: "Agro", color: "green" }
+  ];
+  const demoProjects = [...projects, ...sampleProjects];
   const statuses = ["To do", "In progress", "In QA", "Done"];
   const priorities = ["Low", "Medium", "High"];
   const day = 86400000;
@@ -57,18 +66,54 @@ const TMS = (() => {
   }
 
   function load() {
-    try { return JSON.parse(localStorage.getItem(key)) || seed(); }
-    catch { return seed(); }
+    let state;
+    try { state = JSON.parse(localStorage.getItem(key)); }
+    catch { /* Use a clean demo when stored data is unavailable. */ }
+    state ??= seed();
+    if (state.projects) {
+      for (const demo of demoProjects) {
+        const saved = state.projects.find(project => project.id === demo.id);
+        if (saved) saved.name = demo.name;
+      }
+      const legacyQaRoutes = Object.fromEntries(["Danial", "Aina", "Sara", "Imran", "Alex", "Gabby"]
+        .map((name, index) => ["Routed to " + name, "Routed to Person " + (index + 1)]));
+      for (const entry of state.audit) {
+        if (entry.action === "QA subtask created" && Object.hasOwn(legacyQaRoutes, entry.detail)) entry.detail = legacyQaRoutes[entry.detail];
+      }
+      return state;
+    }
+    state.projects = demoProjects.map(project => ({ ...project }));
+    state.clients = [...new Set([...state.projects.map(p => p.customer), ...clientNames])];
+    state.grants.gabby = [];
+    state.projectRoles = {
+      MBB: { danial: "Member", aina: "Member", gabby: "PM" },
+      CAS: { danial: "Member", aina: "Member", gabby: "Viewer" },
+      BSN: { aina: "Member" },
+      AGRO: { aina: "Member" }
+    };
+    for (const p of sampleProjects) state.settings[p.id] = { gate: true, qa: "" };
+    for (const [project, title, assignee] of [
+      ["MBB", "Review the monthly service report", "danial"], ["CAS", "Triage assigned CAS case", "danial"],
+      ["MBB", "Prepare the team’s weekly review", "gabby"], ["BSN", "Review open support items", "aina"],
+      ["AGRO", "Follow up on the support handover", "aina"], ["CAS", "Confirm case ownership", "aina"]
+    ]) {
+      state.tasks.push({ id: project + "-" + state.next++, project, title, assignee, status: "To do", priority: "Medium", due: plus(state.date, 4), description: "" });
+    }
+    return state;
   }
   function save(state) { localStorage.setItem(key, JSON.stringify(state)); }
-  function scoped(state, actor, projectId) {
-    const project = projects.find(p => p.id === projectId);
-    return !!project && state.grants[actor].some(grant => grant === project.id || grant === "customer:" + project.customer);
+  function roleFor(state, actor, projectId) {
+    const project = (state.projects || projects).find(p => p.id === projectId);
+    if (!project) return null;
+    const explicitRole = state.projectRoles?.[projectId]?.[actor];
+    if (explicitRole) return explicitRole === "none" ? null : explicitRole;
+    return state.grants[actor]?.some(grant => grant === project.id || grant === "customer:" + project.customer) ? people[actor].role : null;
   }
+  const scoped = (state, actor, projectId) => !!roleFor(state, actor, projectId);
   function can(state, actor, action, project) {
-    const role = people[actor].role;
-    if (action === "configure") return role === "Admin";
-    if (!scoped(state, actor, project)) return false;
+    if (action === "configure") return people[actor].role === "Admin";
+    const role = roleFor(state, actor, project);
+    if (!role) return false;
     if (action === "view") return true;
     if (action === "qa") return role === "QA";
     return state.permissions[role].includes(action);
@@ -100,7 +145,7 @@ const TMS = (() => {
     if (existing) return existing;
     const qa = state.settings[task.project].qa;
     const child = { id: task.project + "-" + state.next++, title: "QA: " + task.title, project: task.project, parent: task.id, status: "To do",
-      priority: task.priority, assignee: qa && scoped(state, qa, task.project) ? qa : "", due: task.due, description: "", outcome: "Pending" };
+      priority: task.priority, assignee: qa && can(state, qa, "qa", task.project) ? qa : "", due: task.due, description: "", outcome: "Pending" };
     state.tasks.push(child);
     log(state, actor, "QA subtask created", child.id, child.assignee ? "Routed to " + people[child.assignee].name : "Routed to project QA queue");
     if (child.assignee) send(state, "assignment", child, actor, "QA subtask assigned", child.assignee);
@@ -173,5 +218,5 @@ const TMS = (() => {
     }
     save(state);
   }
-  return { people, projects, statuses, priorities, today, plus, daysUntil, seed, load, save, scoped, can, log, requireAccess, childOf, saveTask, recordQA, removeTask, reminders };
+  return { people, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, can, log, requireAccess, childOf, saveTask, recordQA, removeTask, reminders };
 })();

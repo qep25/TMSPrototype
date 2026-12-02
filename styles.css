@@ -125,6 +125,22 @@ input:not([type=checkbox]), select, textarea { background: white; color: #20253c
 input[type=checkbox] { width: 1rem; height: 1rem; accent-color: var(--accent); flex: none; }
 textarea { resize: vertical; }
 .grant-options { display: flex; flex-wrap: wrap; gap: .35rem .8rem; }
+.role-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
+.role-card { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: .65rem; padding: .85rem; background: #fbfaff; }
+.role-card header { display: flex; align-items: center; gap: .55rem; }
+.role-card h3 { margin: 0; font-size: .95rem; }
+.role-card header .muted { font-size: .875rem; }
+.role-card ul { padding-left: 1.15rem; margin: .65rem 0 .8rem; line-height: 1.55; font-size: .875rem; }
+.assignment-heading { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
+.assignment-heading p { margin: 0 0 .25rem; font-size: .875rem; }
+.assignment-group .table-wrap { margin-bottom: 0; }
+.task-context { margin-bottom: .65rem; color: var(--muted); }
+.client-setup { margin-top: .8rem; }
+.client-setup form { min-width: 0; }
+.project-team { border-top: 1px solid var(--line); padding: .7rem 0; }
+.project-team summary { cursor: pointer; font-weight: 650; }
+.project-team form { margin-top: .7rem; }
+@media (max-width: 600px) { .client-setup { grid-template-columns: 1fr; } }
 .callout { background: var(--accent-light); border-radius: .6rem; padding: .75rem; margin: .7rem 0 1rem; line-height: 1.5; }
 .callout small { font-size: .875rem; }
 dialog { width: min(94vw, 36rem); max-height: 90vh; padding: 0; color: inherit; border: 1px solid var(--line); border-radius: 1rem; background: white; box-shadow: 0 22px 64px #19163155; }
