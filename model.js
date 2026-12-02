@@ -2,13 +2,17 @@
 
 const TMS = (() => {
   const people = {
-    danial: { name: "Person 1", role: "Member", initials: "P1", color: "blue" },
-    aina: { name: "Person 2", role: "PM", initials: "P2", color: "rose" },
-    sara: { name: "Person 3", role: "QA", initials: "P3", color: "violet" },
-    imran: { name: "Person 4", role: "Viewer", initials: "P4", color: "green" },
-    admin: { name: "Person 5", role: "Admin", initials: "P5", color: "amber" },
-    gabby: { name: "Person 6", role: "Member", initials: "P6", color: "green" }
+    danial: { name: "Ali", role: "Member", initials: "AL", color: "blue" },
+    aina: { name: "Abu", role: "PM", initials: "AB", color: "rose" },
+    sara: { name: "Hong", role: "QA", initials: "HO", color: "violet" },
+    imran: { name: "Keevan", role: "Viewer", initials: "KE", color: "green" },
+    admin: { name: "Raju", role: "Admin", initials: "RA", color: "amber" },
+    gabby: { name: "Hajar", role: "Member", initials: "HA", color: "green" }
   };
+  const legacyQaRoutes = new Map([
+    ["danial", "Danial", "Person 1"], ["aina", "Aina", "Person 2"], ["sara", "Sara", "Person 3"],
+    ["imran", "Imran", "Person 4"], ["admin", "Alex", "Person 5"], ["gabby", "Gabby", "Person 6"]
+  ].flatMap(([id, ...labels]) => labels.map(label => ["Routed to " + label, "Routed to " + people[id].name])));
   const projects = [
     { id: "TMS", name: "Project 1", customer: "Penril Internal", color: "violet" },
     { id: "MOB", name: "Project 2", customer: "Penril Internal", color: "blue" },
@@ -70,15 +74,13 @@ const TMS = (() => {
     try { state = JSON.parse(localStorage.getItem(key)); }
     catch { /* Use a clean demo when stored data is unavailable. */ }
     state ??= seed();
+    for (const entry of state.audit) {
+      if (entry.action === "QA subtask created" && legacyQaRoutes.has(entry.detail)) entry.detail = legacyQaRoutes.get(entry.detail);
+    }
     if (state.projects) {
       for (const demo of demoProjects) {
         const saved = state.projects.find(project => project.id === demo.id);
         if (saved) saved.name = demo.name;
-      }
-      const legacyQaRoutes = Object.fromEntries(["Danial", "Aina", "Sara", "Imran", "Alex", "Gabby"]
-        .map((name, index) => ["Routed to " + name, "Routed to Person " + (index + 1)]));
-      for (const entry of state.audit) {
-        if (entry.action === "QA subtask created" && Object.hasOwn(legacyQaRoutes, entry.detail)) entry.detail = legacyQaRoutes[entry.detail];
       }
       return state;
     }
