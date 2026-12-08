@@ -134,6 +134,7 @@ textarea { resize: vertical; }
 .qa-task > summary, .qa-cases summary { cursor: pointer; padding: .75rem; overflow-wrap: anywhere; }
 .qa-task > summary .badge { margin-left: .25rem; }
 .qa-task-body { padding: 0 .75rem .75rem; }
+.qa-task-body .inline { flex-wrap: wrap; }
 .qa-upload { background: #f5f3fc; border-radius: .55rem; padding: .75rem; margin: .65rem 0; }
 .qa-upload .inline { flex-wrap: wrap; }
 .qa-upload a { color: var(--accent); font-size: .875rem; }

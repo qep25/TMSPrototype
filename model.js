@@ -114,6 +114,15 @@ const TMS = (() => {
     return migrateTeams(state);
   }
   function migrateTeams(state) {
+    state.readGrants ??= [];
+    state.disabledStaff ??= [];
+    state.portal ??= { approved: ["TMS"], tickets: [] };
+    if (!state.needsTestingPermissionReady) {
+      for (const actions of Object.values(state.permissions)) {
+        if (actions.includes("create") || actions.includes("edit")) actions.push("needs testing");
+      }
+      state.needsTestingPermissionReady = true;
+    }
     if (state.teamVersion === 1) return state;
     for (const project of state.projects) {
       const previous = state.projectRoles[project.id] || {};
@@ -135,15 +144,22 @@ const TMS = (() => {
     return state.projectRoles?.[projectId]?.[actor] || null;
   }
   const scoped = (state, actor, projectId) => !!roleFor(state, actor, projectId);
+  const activeStaff = (state, actor) => Object.hasOwn(people, actor) && !state.disabledStaff.includes(actor);
+  function explicitRead(state, actor, projectId) {
+    const project = state.projects.find(item => item.id === projectId);
+    return !!project && state.readGrants.some(grant => grant.person === actor &&
+      (grant.scope === "project" ? grant.target === project.id : grant.target === project.customer));
+  }
   const isPM = (state, actor) => state.projects.some(project => roleFor(state, actor, project.id) === "PM");
   function can(state, actor, action, project) {
+    if (!activeStaff(state, actor)) return false;
     const admin = people[actor]?.position === "Admin";
     if (action === "configure") return admin;
     if (action === "access teams") return admin || isPM(state, actor);
     if (!state.projects.some(item => item.id === project)) return false;
     const role = roleFor(state, actor, project);
     if (action === "manage team") return admin || role === "PM";
-    if (action === "view") return admin || !!role || isPM(state, actor);
+    if (action === "view") return admin || !!role || isPM(state, actor) || explicitRead(state, actor, project);
     if (action === "view QA queue") return role === "QA" || role === "PM";
     if (action === "qa") return role === "QA";
     return (state.permissions[admin ? "Admin" : role] || []).includes(action);
@@ -158,12 +174,29 @@ const TMS = (() => {
     throw new Error("403 · Access denied. Your role and project scope must allow this action.");
   }
   function addTeamMember(state, actor, project, member) {
-    requireAccess(state, actor, "configure", project);
-    if (!state.projects.some(item => item.id === project) || !allowedRoles(member).length) throw new Error("Choose a project and team member.");
+    requireAccess(state, actor, "manage team", project);
+    if (!activeStaff(state, member)) throw new Error("Choose an active Penril staff member.");
     if (scoped(state, member, project)) throw new Error("This person is already on the project team.");
     const team = state.projectRoles[project] ??= {};
     team[member] = allowedRoles(member)[0];
     log(state, actor, "Team member added", project, people[member].name + " · " + team[member]);
+    save(state);
+  }
+  function changeStaffAccess(state, actor, member, enabled) {
+    requireAccess(state, actor, "configure", "", "Staff access");
+    if (!Object.hasOwn(people, member) || member === actor) throw new Error("Choose another staff account.");
+    state.disabledStaff = state.disabledStaff.filter(id => id !== member);
+    if (!enabled) state.disabledStaff.push(member);
+    log(state, actor, enabled ? "Staff access enabled" : "Staff access disabled", member, people[member].name);
+    save(state);
+  }
+  function changeReadGrant(state, actor, person, scope, target, granted) {
+    requireAccess(state, actor, "configure", "", "Scope grants");
+    if (!Object.hasOwn(people, person) || !((scope === "project" && state.projects.some(p => p.id === target)) ||
+      (scope === "customer" && state.clients.includes(target)))) throw new Error("Choose a person and a valid customer or project.");
+    state.readGrants = state.readGrants.filter(grant => grant.person !== person || grant.scope !== scope || grant.target !== target);
+    if (granted) state.readGrants.push({ person, scope, target });
+    log(state, actor, granted ? "Read grant added" : "Read grant revoked", target, people[person].name + " · " + scope);
     save(state);
   }
   function removeTeamMember(state, actor, project, member) {
@@ -204,7 +237,10 @@ const TMS = (() => {
     if (!channels.length) return;
     let recipients = rule.audience === "project" ? Object.keys(people) : [task.assignee];
     if (forcedRecipient) recipients = [forcedRecipient];
-    recipients = recipients.filter(id => id && id !== excludedRecipient && scoped(state, id, task.project) && !(type === "update" && !forcedRecipient && id === actor));
+    const projectAudience = rule.audience === "project" && !forcedRecipient;
+    recipients = recipients.filter(id => activeStaff(state, id) && id !== excludedRecipient &&
+      (scoped(state, id, task.project) || (projectAudience && explicitRead(state, id, task.project) && !task.parent)) &&
+      !(type === "update" && !forcedRecipient && id === actor));
     for (const recipient of recipients) {
       state.outbox.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36), recipient, task: task.id, project: task.project, type, channels,
         mode: type === "update" && rule.digest && !forcedRecipient ? "Digest" : "Immediate", wording: rule.wording, detail, date: state.date, read: false });
@@ -223,16 +259,13 @@ const TMS = (() => {
     return child;
   }
   function putTask(state, actor, project, values, existing) {
-    requireAccess(state, actor, existing ? "edit" : "create", project, existing?.id);
     const { title, description, assignee, due, status, priority, testing } = values;
     if (existing?.parent) throw new Error("Use QA actions to update the linked subtask.");
     if (!title.trim() || !scopedAssignee(state, assignee, project) || !due || !statuses.includes(status) || !priorities.includes(priority)) {
       throw new Error("Enter a title, a scoped assignee, a due date, and valid task details.");
     }
     const linked = existing && childOf(state, existing);
-    if (status === "Done" && state.settings[project].gate && ((linked && linked.outcome !== "Pass") || (testing && !linked))) {
-      throw new Error("QA closure rule · Record a passing QA outcome before closing this task.");
-    }
+    if (status === "Done") enforceClosure(state, project, linked, testing);
     const task = { ...existing, id: existing?.id || project + "-" + state.next++, project, title: title.trim(), description, assignee, due, status, priority, testing };
     if (existing) Object.assign(existing, task);
     else state.tasks.push(task);
@@ -241,9 +274,75 @@ const TMS = (() => {
     return task;
   }
   function scopedAssignee(state, assignee, project) {
-    return !!people[assignee] && scoped(state, assignee, project);
+    return activeStaff(state, assignee) && scoped(state, assignee, project);
+  }
+  function enforceClosure(state, project, linked, testing) {
+    if (state.settings[project].gate && (linked ? linked.outcome !== "Pass" : testing)) {
+      throw new Error("QA closure rule · Record a passing QA outcome before closing this task.");
+    }
+  }
+  function claimQA(state, actor, task) {
+    requireAccess(state, actor, "qa", task.project, task.id);
+    if (!task.parent || task.outcome !== "Pending" || (task.assignee && can(state, task.assignee, "qa", task.project))) {
+      throw new Error("Only open, unassigned QA work can be claimed.");
+    }
+    task.assignee = actor;
+    task.status = "In progress";
+    log(state, actor, "QA subtask claimed", task.id, task.title);
+    send(state, "assignment", task, actor, task.title);
+    save(state);
+  }
+  function savePortalScope(state, actor, projectIds) {
+    requireAccess(state, actor, "configure", "", "Support Portal scope");
+    state.portal.approved = [...new Set(projectIds)].filter(id => state.projects.some(p => p.id === id));
+    log(state, actor, "Support Portal scope saved", "Support Portal", state.portal.approved.join(", "));
+    save(state);
+  }
+  function requirePortalScope(state, action, project) {
+    if (state.portal.approved.includes(project) && state.projects.some(p => p.id === project)) return;
+    log(state, "support-portal", action, project, "Project is outside the service scope.", "403");
+    save(state);
+    throw new Error("403 · Support Portal is not approved for this project.");
+  }
+  function createPortalTask(state, actor, values) {
+    requireAccess(state, actor, "configure", "", "Support Portal preview");
+    const project = values.project;
+    requirePortalScope(state, "Portal create task", project);
+    const ticket = String(values.ticket || "").trim();
+    if (!ticket) throw new Error("Enter a stable ticket ID.");
+    const existing = state.portal.tickets.find(link => link.ticket === ticket);
+    if (existing) {
+      if (existing.project !== project) throw new Error("That ticket already belongs to a different project.");
+      if (!state.tasks.some(task => task.id === existing.task)) throw new Error("The linked task was deleted. Review the ticket link before retrying.");
+      return { link: existing, replay: true };
+    }
+    const task = putTask(state, "support-portal", project, { ...values, status: "To do", priority: "Medium" });
+    const link = { ticket, project, task: task.id, closed: false };
+    state.portal.tickets.push(link);
+    send(state, "assignment", task, "support-portal", task.title);
+    log(state, "support-portal", "Portal ticket linked", task.id, ticket);
+    save(state);
+    return { link, replay: false };
+  }
+  function closePortalTask(state, actor, ticket) {
+    requireAccess(state, actor, "configure", "", "Support Portal preview");
+    const link = state.portal.tickets.find(item => item.ticket === String(ticket || "").trim());
+    if (!link) throw new Error("No task is linked to that ticket.");
+    requirePortalScope(state, "Portal close task", link.project);
+    if (link.closed) return { link, replay: true };
+    const task = state.tasks.find(item => item.id === link.task);
+    if (!task) throw new Error("The linked task was deleted.");
+    enforceClosure(state, task.project, childOf(state, task), task.testing);
+    task.status = "Done";
+    link.closed = true;
+    log(state, "support-portal", "Portal task closed", task.id, link.ticket);
+    send(state, "update", task, "support-portal", task.title);
+    save(state);
+    return { link, replay: false };
   }
   function saveTask(state, actor, project, values, existing) {
+    requireAccess(state, actor, existing ? "edit" : "create", project, existing?.id);
+    if (!!values.testing !== !!existing?.testing) requireAccess(state, actor, "needs testing", project, existing?.id);
     const before = existing?.assignee;
     const task = putTask(state, actor, project, values, existing);
     if (before !== task.assignee) send(state, "assignment", task, actor, task.title);
@@ -377,5 +476,5 @@ const TMS = (() => {
     }
     save(state);
   }
-  return { people, positionRoles, allowedRoles, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, can, log, requireAccess, addTeamMember, removeTeamMember, saveTeamRoles, childOf, saveTask, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
+  return { people, positionRoles, allowedRoles, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, activeStaff, explicitRead, can, log, requireAccess, addTeamMember, changeStaffAccess, changeReadGrant, removeTeamMember, saveTeamRoles, childOf, saveTask, claimQA, savePortalScope, createPortalTask, closePortalTask, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
 })();
