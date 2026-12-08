@@ -15,8 +15,15 @@ let mine = false;
 let toastTimer;
 const sessionKey = "tms-prototype-session";
 let signedIn = false;
-try { signedIn = sessionStorage.getItem(sessionKey) === "active"; }
+let pendingActor = null;
+try {
+  const savedActor = sessionStorage.getItem(sessionKey);
+  if (Object.hasOwn(people, savedActor)) { actor = savedActor; signedIn = true; }
+}
 catch { /* Some browsers restrict storage for local files. */ }
+if (signedIn && !TMS.can(state, actor, "view", project)) {
+  project = projects.find(p => TMS.can(state, actor, "view", p.id))?.id || project;
+}
 TMS.reminders(state);
 
 const html = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -26,9 +33,12 @@ const empty = message => `<div class="empty">${message}</div>`;
 const avatar = id => id ? `<span class="avatar ${people[id].color}" title="${people[id].name}">${people[id].initials}</span>` : `<span class="avatar neutral" title="QA queue">QA</span>`;
 const selectedProject = () => projects.find(p => p.id === project);
 const readable = () => projects.filter(p => TMS.can(state, actor, "view", p.id));
+const qaProjects = () => projects.filter(p => TMS.can(state, actor, "view QA queue", p.id));
+const canOpenAccess = () => TMS.can(state, actor, "access teams");
 const dateText = value => value ? new Intl.DateTimeFormat("en-MY", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(value)) : "—";
 const personName = id => people[id]?.name || "QA queue";
-const links = [["board", "▦", "Project board"], ["assignments", "✓", "My assignments"], ["qa", "◇", "QA queue"], ["inbox", "♧", "Notifications"], ["review", "☷", "Review guide"]];
+const demoEmail = id => people[id].name + "@penril.net";
+const links = [["board", "▦", "Project board"], ["assignments", "✓", "My assignments"], ["qa", "◇", "QA Queue"], ["inbox", "♧", "Notifications"], ["review", "☷", "Review guide"]];
 const adminLinks = [["access", "♙", "Roles & access"], ["settings", "⚙", "Configuration"], ["audit", "▤", "Audit trail"]];
 
 function notify(message, error = false) {
@@ -67,11 +77,18 @@ function renderLogin() {
         <form data-form="login">
           <label for="login-email">Work email</label>
           <div class="login-email-field">
-            <input id="login-email" type="email" name="email" autocomplete="email" autocapitalize="none" enterkeyhint="go" placeholder="you@example.com" maxlength="254" required>
+            <input id="login-email" type="email" name="email" autocomplete="email" autocapitalize="none" enterkeyhint="go" placeholder="Ali@penril.net" maxlength="254" required>
             <button type="submit" class="login-primary" aria-label="Sign in with passkey"><span class="passkey-icon" aria-hidden="true"></span> Passkey</button>
           </div>
+          <p class="form-error" role="alert" hidden></p>
         </form>
-        <p class="login-note">Prototype preview. Use a sample email to try the simulated passkey prompt.</p>
+        <section class="demo-users" aria-labelledby="demo-users-heading">
+          <h2 id="demo-users-heading">Choose a demo user</h2>
+          <div class="demo-user-options">${Object.entries(people).map(([id, person]) => button(
+            `<strong>${html(person.name)}</strong><small>${html(person.position)}</small>`, "choose-demo-user", id, "demo-user"
+          )).join("")}</div>
+        </section>
+        <p class="login-note">Passkey confirmation is simulated in this prototype.</p>
       </section>
     </main>`;
 }
@@ -79,10 +96,12 @@ function render() {
   if (!signedIn) { renderLogin(); return; }
   document.title = "TMS · Project workspace";
   app.className = "";
-  const unread = state.outbox.filter(n => n.recipient === actor && !n.read).length;
-  const admin = people[actor].role === "Admin";
+  const unread = visibleNotifications().filter(n => !n.read).length;
+  const admin = TMS.can(state, actor, "configure");
   let view;
-  if (["access", "settings", "audit"].includes(page) && !admin) {
+  if (page === "access" && !canOpenAccess()) {
+    view = heading("403 · Access denied", "Roles & access requires an Admin or project PM role.");
+  } else if (["settings", "audit"].includes(page) && !admin) {
     view = heading("403 · Access denied", "This screen requires the system Admin role.");
   } else {
     view = ({ board, assignments, qa, inbox, review, access, settings, audit })[page]();
@@ -91,15 +110,21 @@ function render() {
     <aside class="sidebar">
       <div class="brand"><span class="brand-mark" aria-hidden="true">✓</span><div><strong>TMS</strong><small>Task workspace</small></div></div>
       <div class="sidebar-content"><span class="caption">WORKSPACE</span>
-        <nav aria-label="Workspace">${links.map(link => nav(link, link[0] === "inbox" ? unread : 0)).join("")}</nav>
+        <nav aria-label="Workspace">${links.filter(([id]) => id !== "qa" || qaProjects().length).map(link => nav(link, link[0] === "inbox" ? unread : 0)).join("")}</nav>
         <span class="caption">PROJECTS</span><nav aria-label="Projects">${readable().map(p => button(`<span class="project-icon ${p.color}" aria-hidden="true">${html(p.id.slice(0, 1))}</span>${html(p.name)}`, "project", p.id, "nav " + (page === "board" && project === p.id ? "project-active" : ""))).join("") || '<small class="muted">No project access</small>'}</nav>
-        ${admin ? `<span class="caption">ADMINISTRATION</span><nav aria-label="Administration">${adminLinks.map(link => nav(link)).join("")}</nav>` : ""}
+        ${canOpenAccess() ? `<span class="caption">ADMINISTRATION</span><nav aria-label="Administration">${(admin ? adminLinks : adminLinks.slice(0, 1)).map(link => nav(link)).join("")}</nav>` : ""}
       </div>
-      <div class="sidebar-footer"><span class="live-dot"></span> Local prototype</div>
+      <footer class="sidebar-footer">
+        <label for="change-user">Change user</label>
+        <div class="footer-user-controls">
+          <select id="change-user">${Object.entries(people).map(([id, person]) => option(id, person.name, actor)).join("")}</select>
+          ${button("Sign out", "sign-out", "", "footer-sign-out")}
+        </div>
+      </footer>
     </aside>
     <div class="workspace">
       <header class="topbar"><div class="crumb"><span>Workspace</span><span>/</span><strong>${html([...links, ...adminLinks].find(link => link[0] === page)?.[2])}</strong></div>
-        <div class="identity"><label for="actor">Preview as</label><select id="actor">${Object.entries(people).map(([id, p]) => option(id, p.name + (p.role === "Admin" ? " · Admin" : ""), actor)).join("")}</select>${avatar(actor)}${button("Sign out", "sign-out")}</div>
+        <div class="identity">${avatar(actor)}<strong>${html(personName(actor))}</strong></div>
       </header>
       <main>${view}</main>
     </div>`;
@@ -122,7 +147,7 @@ function board() {
   const tasks = state.tasks.filter(t => t.project === project && !t.parent);
   const filtered = tasks.filter(t => (!mine || t.assignee === actor) && (t.title + " " + t.id + " " + personName(t.assignee)).toLowerCase().includes(query.toLowerCase()));
   const add = TMS.can(state, actor, "create", project) ? button("+ New task", "new", "", "primary") : "";
-  return `<div class="project-label"><span class="project-icon ${p.color}">${p.id[0]}</span>${html(p.customer)} <span class="muted">/</span> ${html(p.id)} ${badge(TMS.roleFor(state, actor, p.id))}</div>
+  return `<div class="project-label"><span class="project-icon ${p.color}">${p.id[0]}</span>${html(p.customer)} <span class="muted">/</span> ${html(p.id)} ${badge(TMS.can(state, actor, "configure") ? "Admin" : TMS.roleFor(state, actor, p.id) || "Read only")}</div>
     ${heading(html(p.name), "Track work from assignment through QA and closure.", `<div class="inline board-actions">${button("My assignments", "page", "assignments")}${preview}${add}</div>`)}
     <div class="metrics">
       ${[["Total tasks", tasks.length, "▦", "violet"], ["In progress", tasks.filter(t => t.status === "In progress").length, "◷", "blue"], ["QA pending", state.tasks.filter(t => t.project === project && t.outcome === "Pending").length, "◇", "amber"], ["Done", tasks.filter(t => t.status === "Done").length, "✓", "green"]].map(([label, number, icon, tone]) => `<div class="metric"><span class="metric-icon ${tone}" aria-hidden="true">${icon}</span><div><span>${label}</span><strong>${number}</strong></div></div>`).join("")}
@@ -149,7 +174,7 @@ function table(columns, rows) {
 function assignments() {
   const groups = readable().map(p => ({
     project: p,
-    tasks: state.tasks.filter(t => t.project === p.id && t.assignee === actor)
+    tasks: state.tasks.filter(t => t.project === p.id && t.assignee === actor && (!t.parent || TMS.can(state, actor, "view QA queue", p.id)))
       .sort((a, b) => (a.status === "Done") - (b.status === "Done") || a.due.localeCompare(b.due))
   })).filter(group => group.tasks.length);
   return heading("My assignments", "Tasks assigned to you across all clients and projects you can access.") +
@@ -161,14 +186,93 @@ function assignments() {
     </section>`).join("") : empty("You have no assignments in your accessible projects."));
 }
 function qa() {
-  const tasks = state.tasks.filter(t => t.parent && TMS.can(state, actor, "view", t.project));
-  return heading("QA queue", "Review linked testing tasks across your projects.") +
-    table(["QA subtask", "Parent", "Assigned to", "Outcome", "Due"], tasks.map(t => [
-      button(`${t.id} · ${html(t.title)}`, "task", t.id, "link"), button(t.parent, "task", t.parent, "link"), html(personName(t.assignee)), badge(t.outcome, t.outcome === "Fail" ? "high" : t.outcome === "Pass" ? "green" : "amber"), dateText(t.due)
-    ]));
+  const allowed = qaProjects();
+  if (!allowed.length) return heading("403 · Access denied", "QA Queue access requires a QA or PM role on a project.");
+  const tasks = state.tasks.filter(t => t.parent);
+  return heading("QA Queue", "Find test cases by project and task.") + allowed.map(p => {
+    const projectTasks = tasks.filter(task => task.project === p.id);
+    return `<section class="panel qa-project">
+      <header class="assignment-heading"><div><p>${html(p.customer)}</p><h2>${html(p.name)}</h2></div>${badge(TMS.roleFor(state, actor, p.id))}</header>
+      ${projectTasks.length ? projectTasks.map(qaTask).join("") : empty("No tasks flagged for testing in this project.")}
+    </section>`;
+  }).join("");
+}
+function qaTask(task) {
+  const parent = byId(task.parent);
+  const cases = task.testCases || [];
+  const qaEditor = TMS.can(state, actor, "qa", task.project);
+  const inProgress = task.outcome === "Pending";
+  const canUpdate = qaEditor && inProgress;
+  const template = encodeURIComponent("title,steps,expected_result\r\nCheck required field,Submit with the field empty,Display a validation message\r\n");
+  return `<details class="qa-task" id="queue-${html(task.id)}">
+    <summary><strong>${html(parent.id)} · ${html(parent.title)}</strong> ${badge(cases.length + (cases.length === 1 ? " test case" : " test cases"))}</summary>
+    <div class="qa-task-body">
+      <div class="assignment-heading">
+        <p>Overall outcome ${qaResultBadge(task.outcome)} · ${html(personName(task.assignee))}</p>
+        ${button(canUpdate ? "Record overall outcome" : "Open QA details", "task", task.id)}
+      </div>
+      ${qaReport(task)}
+      ${canUpdate ? `<form class="qa-upload" data-form="test-cases" data-id="${html(task.id)}">
+        <label>Test case CSV<input type="file" name="testCases" accept=".csv,text/csv" required></label>
+        <div class="inline"><button class="primary">Upload test cases</button><a href="data:text/csv;charset=utf-8,${template}" download="test-cases-template.csv">Download CSV template</a></div>
+        <p class="form-error" role="alert" hidden></p>
+      </form>` : ""}
+      <p class="muted qa-progress" data-qa-progress aria-live="polite">${caseProgress(task)}</p>
+      ${cases.length ? `<ol class="qa-cases">${cases.map((test, index) => `<li><div class="qa-case-row"><details><summary>${html(test.title)}</summary>
+        <div class="qa-case-body"><dl>
+          <div><dt>Steps</dt><dd>${html(test.steps || "—")}</dd></div>
+          <div><dt>Expected result</dt><dd>${html(test.expected || "—")}</dd></div>
+        </dl></div></details>
+        ${canUpdate ? `<select data-case-index="${index}" data-qa-task="${html(task.id)}" aria-label="${html("Result for case " + (index + 1) + ": " + test.title)}">
+          ${["Pending", "Pass", "Fail"].map(result => option(result, result, test.result || "Pending")).join("")}
+        </select>` : qaResultBadge(test.result || "Pending")}
+      </div></li>`).join("")}</ol>` : empty("No test cases uploaded.")}
+    </div>
+  </details>`;
+}
+function qaResultBadge(result) {
+  return badge(result, result === "Fail" ? "high" : result === "Pass" ? "green" : "amber");
+}
+function caseProgress(task) {
+  const { passed, failed, pending } = TMS.testCaseSummary(task);
+  return `${passed} passed · ${failed} failed · ${pending} pending`;
+}
+function qaReport(task) {
+  const report = task.qaReport;
+  if (!report) return "";
+  return `<details class="qa-report"><summary>${task.outcome === "Pending" ? "Previous QA report · " + html(report.outcome) : "QA report"}</summary>
+    <dl><div><dt>Root cause</dt><dd>${html(report.rootCause)}</dd></div>
+    <div><dt>Solution</dt><dd>${html(report.solution)}</dd></div>
+    <div><dt>Comment</dt><dd>${html(report.comment)}</dd></div></dl>
+  </details>`;
+}
+function qaOutcomeForm(task) {
+  if (task.outcome !== "Pending") {
+    return `<form data-form="qa" data-id="${html(task.id)}">
+      <input type="hidden" name="outcome" value="Pending">
+      <p class="muted">Requesting a retest resets each case to Pending and keeps the previous report visible.</p>
+      <p class="form-error" role="alert" hidden></p><button>Request retest</button>
+    </form>`;
+  }
+  return `<form data-form="qa" data-id="${html(task.id)}">
+    <p class="muted">${caseProgress(task)}. Mark each case in the QA Queue before saving.</p>
+    <label>Overall outcome<select name="outcome" required>${option("", "Choose outcome", "")}${option("Pass", "Pass")}${option("Fail", "Fail")}</select></label>
+    <label>Root cause<textarea name="rootCause" rows="2" required placeholder="What caused the issue? Use No issue found if all cases passed."></textarea></label>
+    <label>Solution<textarea name="solution" rows="2" required placeholder="What fix is needed or was verified?"></textarea></label>
+    <label>Comment<textarea name="comment" rows="2" required placeholder="Add the QA summary."></textarea></label>
+    <p class="form-error" role="alert" hidden></p><button class="primary">Record outcome</button>
+  </form>`;
+}
+function visibleNotifications() {
+  return state.outbox.filter(notice => {
+    if (notice.recipient !== actor) return false;
+    const task = byId(notice.task);
+    const projectId = notice.project ?? task?.project ?? notice.task.slice(0, notice.task.lastIndexOf("-"));
+    return TMS.scoped(state, actor, projectId) && (!task?.parent || TMS.can(state, actor, "view QA queue", projectId));
+  });
 }
 function inbox() {
-  const items = state.outbox.filter(n => n.recipient === actor);
+  const items = visibleNotifications();
   const controls = `<div class="inline">${button("Run due-date check", "reminders")}${button("Advance 1 day", "advance")}</div>`;
   return heading("Notifications", "Preview assignment, project updates and deadline reminders.", controls) +
     `<div class="callout">Simulation date <strong>${html(state.date)}</strong>. Delivery is recorded locally as email and push events.</div>` +
@@ -178,30 +282,52 @@ function inbox() {
     ]));
 }
 function review() {
-  return heading("Review guide", "Walk through the proposed screens and workflows before API development.") + `
+  return heading("Review guide", "Use the Change user dropdown in the sidebar footer to try another demo role.") + `
     <div class="review-grid">
-      <section class="panel"><h2>Tasks & QA</h2><p>As ${html(personName("danial"))}, create or edit a task, set an assignee and due date, and enable Needs testing. Open TMS-105 and try changing its status to Done.</p><p>Switch to ${html(personName("sara"))} to fail the linked QA item. Confirm the parent reopens, then record a pass and switch back to close the parent.</p>${button("Open QA queue", "page", "qa")}</section>
-      <section class="panel"><h2>Role and scope</h2><p>Open My assignments as ${html(personName("danial"))} to find work across clients. Switch to ${html(personName("gabby"))} and compare Project 4 as PM with Project 5 as Viewer. Try opening the Project 3 demo task as ${html(personName("danial"))}, then check the 403 entry as ${html(personName("admin"))}.</p>${button("Try scoped task link", "task", "OPS-110")}</section>
+      <section class="panel"><h2>Tasks & QA</h2><p>As ${html(personName("danial"))}, flag a task as Needs testing. Switch to ${html(personName("sara"))} to upload a CSV, mark every case Pass or Fail, and record the overall outcome with a root cause, solution, and comment. Switch back to ${html(personName("danial"))} to review the report as PM.</p>${qaProjects().length ? button("Open QA Queue", "page", "qa") : ""}</section>
+      <section class="panel"><h2>Role and scope</h2><p>As ${html(personName("gabby"))}, compare Project 4 as PM with Project 5 as Viewer. In Roles & access, check which team you can edit. Try opening the Project 3 demo task as ${html(personName("imran"))}, then check the 403 entry as ${html(personName("admin"))}.</p>${button("Try scoped task link", "task", "OPS-110")}</section>
       <section class="panel"><h2>Notifications</h2><p>Reassign a task, then switch to the recipient. Edit a task and compare the project member inbox with the editor’s inbox. Advance the simulation date to see overdue reminders repeat until closure.</p>${button("Open notifications", "page", "inbox")}</section>
       <section class="panel"><h2>Administration</h2><p>As ${html(personName("admin"))}, change project QA routing, the closure rule and notification policies. Review role permissions, project or customer grants, and the audit trail. As ${html(personName("aina"))} or ${html(personName("admin"))}, delete a task and check the audit entry.</p>${button("Open configuration", "page", "settings")}</section>
     </div>
     <section class="panel notes"><h2>Decisions to confirm</h2><p>The board uses To do, In progress, In QA and Done. QA outcomes update the linked item and a failure reopens the parent. A pass lets an editor close the parent. One QA subtask is retained per parent and can be reopened for retesting. Clearing Needs testing keeps the existing QA history and closure requirement.</p><p>Confirm the starter role permissions, QA retest behavior, notification recipients and digest timing. Native React Native screens, sign-in and backend services remain separate implementation work.</p></section>`;
 }
 function access() {
-  const grantOptions = [...new Set(projects.map(p => p.customer))].map(customer => ["customer:" + customer, customer + " · all projects"]).concat(projects.map(p => [p.id, p.id + " · " + p.name]));
-  const teamRoles = ["PM", "Member", "QA", "Viewer"];
-  const roleCards = Object.entries(people).map(([id, person]) => {
-    const memberships = projects.map(p => [p, TMS.roleFor(state, id, p.id)]).filter(([, role]) => role);
-    return `<article class="role-card">
-      <header>${avatar(id)}<div><h3>${html(person.name)}</h3>${person.role === "Admin" ? '<span class="muted">System admin</span>' : ""}</div></header>
-      ${memberships.length ? `<ul aria-label="Project roles">${memberships.map(([p, role]) => `<li>${html(p.name)} · ${html(role)}</li>`).join("")}</ul>` : '<p>No projects granted</p>'}
-    </article>`;
-  });
-  return heading("Roles & access", "A role determines what someone can do. A grant determines where they can do it.") + `
-    <section class="panel" aria-labelledby="role-overview">
-      <h2 id="role-overview">Who does what?</h2>
-      <p>A person can have a different role on each project. Use the project teams below to assign roles.</p>
-      <div class="role-cards">${roleCards.join("")}</div>
+  const admin = TMS.can(state, actor, "configure");
+  const teamProjects = projects.filter(p => TMS.can(state, actor, "manage team", p.id));
+  const teams = `<section class="panel">
+    <h2>Project teams</h2>
+    <p>Admins add people to projects. Admins and the project’s PM can change roles or remove team members.</p>
+    ${teamProjects.map(p => {
+      const members = Object.entries(people).filter(([id]) => TMS.scoped(state, id, p.id));
+      const roles = ["PM", "Member", "QA", "Viewer"];
+      if (members.some(([id]) => TMS.roleFor(state, id, p.id) === "Admin")) roles.push("Admin");
+      return `<details class="project-team" id="team-${html(p.id)}"><summary>${html(p.customer)} · ${html(p.name)} (${html(p.id)})</summary>
+        <form data-form="project-team" data-project="${html(p.id)}">
+          <div class="project-role-groups">${roles.map(role => {
+            const group = members.filter(([id]) => TMS.roleFor(state, id, p.id) === role);
+            return `<fieldset class="project-role-group"><legend>${role}</legend>${group.length ? group.map(([id, person]) => `
+              <div class="project-role-member"><span><strong>${html(person.name)}</strong><small>${html(person.position)}</small></span>
+                <select name="${id}" aria-label="${html(person.name + " role for " + p.name)}">
+                  ${TMS.allowedRoles(id).map(allowed => option(allowed, allowed, role)).join("")}
+                </select>
+                ${button("Remove <span class='sr-only'>" + html(person.name) + "</span>", "confirm-remove-member", p.id + ":" + id, "danger")}
+              </div>`).join("") : '<span class="muted">Unassigned</span>'}</fieldset>`;
+          }).join("")}</div>
+          ${members.length ? '<button class="primary">Save roles</button>' : ""}
+        </form></details>`;
+    }).join("")}
+  </section>`;
+  if (!admin) return heading("Roles & access", "Manage project roles on the teams where you are PM.") + teams;
+  return heading("Roles & access", "Manage teams and permissions across all projects.") + `
+    <form class="panel" data-form="add-team-member">
+      <h2>Add a team member</h2><p>New members start with the default project role for their position.</p>
+      <div class="form-grid"><label>Project<select name="project">${projects.map(p => option(p.id, p.customer + " · " + p.name)).join("")}</select></label>
+        <label>Person<select name="person">${Object.entries(people).map(([id, person]) => option(id, person.name + " (" + person.position + ")")).join("")}</select></label></div>
+      <button class="primary">Add to project</button>
+    </form>
+    ${teams}
+    <section class="panel"><h2>Position roles</h2>
+      ${table(["Position", "Default project role", "Allowed project roles"], Object.entries(TMS.positionRoles).map(([position, roles]) => [html(position), html(roles[0]), html(roles.join(", "))]))}
     </section>
     <section class="panel">
       <h2>Clients and projects</h2>
@@ -211,27 +337,9 @@ function access() {
           <label>Project name<input name="name" required maxlength="80"></label><label>Project code<input name="code" required pattern="[A-Za-z0-9]{2,12}" maxlength="12"></label><button>Add project</button></form>
       </div>
     </section>
-    <section class="panel">
-      <h2>Project teams</h2>
-      <p>Project roles take precedence over roles inherited from existing grants.</p>
-      ${projects.map(p => `<details class="project-team"><summary>${html(p.customer)} · ${html(p.name)} (${html(p.id)})</summary>
-        <form data-form="project-team" data-project="${html(p.id)}">
-          ${table(["Team member", "Project role"], Object.entries(people).map(([id, person]) => {
-            const selected = state.projectRoles[p.id]?.[id] || "";
-            const inherited = TMS.roleFor(state, id, p.id);
-            return [html(person.name), `<select name="${id}" aria-label="${html(person.name + " role for " + p.name)}">
-              ${option("", !selected && inherited ? "Default · " + inherited : "Use existing grant (if any)", selected)}
-              ${option("none", "No project access", selected)}
-              ${teamRoles.map(role => option(role, role, selected)).join("")}</select>`];
-          }))}<button class="primary">Save team</button>
-        </form></details>`).join("")}
-    </section>
     <form class="panel" data-form="permissions"><h2>Task permissions</h2><p>Project members can view tasks. Only QA can record outcomes. Only Admin can configure the system.</p>
     ${table(["Role", "Create", "Edit", "Delete"], Object.entries(state.permissions).map(([role, actions]) => [role, ...["create", "edit", "delete"].map(action => `<label class="check"><input type="checkbox" aria-label="${role} ${action}" name="${role}" value="${action}" ${actions.includes(action) ? "checked" : ""}></label>`)]))}
-    <button class="primary">Save permissions</button></form>
-    <form class="panel" data-form="grants"><h2>Existing scope grants</h2><p>These grants apply where no project role has been set.</p>${table(["Identity", "Scope grants"], Object.entries(people).map(([id, person]) => [
-      html(person.name), `<div class="grant-options">${grantOptions.map(([value, label]) => `<label class="check"><input type="checkbox" name="${id}" value="${html(value)}" ${state.grants[id].includes(value) ? "checked" : ""}> ${html(label)}</label>`).join("")}</div>`
-    ]))}<button class="primary">Save grants</button></form>`;
+    <button class="primary">Save permissions</button></form>`;
 }
 function settings() {
   return heading("Configuration", "Adjust project QA rules and notification delivery.") + `
@@ -277,20 +385,22 @@ function taskForm(task, status = "To do") {
     </form>`);
 }
 function showTask(task) {
-  TMS.requireAccess(state, actor, "view", task.project, task.id);
+  TMS.requireAccess(state, actor, task.parent ? "view QA queue" : "view", task.project, task.id);
   const p = projects.find(item => item.id === task.project);
   const child = TMS.childOf(state, task);
   const edits = !task.parent && TMS.can(state, actor, "edit", task.project);
   const deletes = !task.parent && TMS.can(state, actor, "delete", task.project);
   const qaAllowed = task.parent && TMS.can(state, actor, "qa", task.project);
+  const canViewChild = TMS.can(state, actor, "view QA queue", task.project);
+  const formerAssignee = task.assignee && !TMS.scoped(state, task.assignee, task.project);
   modal(html(task.title), `
     <p class="task-context">${html(p.customer)} / ${html(p.name)}</p>
     <div class="inline">${badge(task.id)}${badge(task.status)}${badge(task.priority, task.priority.toLowerCase())}</div>
-    <dl><div><dt>Assignee</dt><dd>${avatar(task.assignee)} ${html(personName(task.assignee))}</dd></div><div><dt>Due date</dt><dd>${html(task.due)}</dd></div></dl>
+    <dl><div><dt>Assignee</dt><dd>${avatar(task.assignee)} ${html(personName(task.assignee))}${formerAssignee ? ' <span class="muted">· Former team member</span>' : ""}</dd></div><div><dt>Due date</dt><dd>${html(task.due)}</dd></div></dl>
     ${task.description ? `<p class="description">${html(task.description)}</p>` : ""}
-    ${child ? `<div class="callout"><strong>Linked QA subtask</strong><div>${button(html(child.id + " · " + child.outcome), "task", child.id, "link")} · ${html(personName(child.assignee))}</div>${state.settings[task.project].gate && child.outcome !== "Pass" ? "<small>Closing this task requires a QA pass.</small>" : ""}</div>` : ""}
-    ${task.parent ? `<div class="callout"><strong>QA outcome · ${task.outcome}</strong><div>Parent ${button(task.parent, "task", task.parent, "link")}</div>${task.notes ? `<p class="description">${html(task.notes)}</p>` : ""}</div>` : ""}
-    ${qaAllowed ? `<form data-form="qa" data-id="${task.id}"><label>Outcome<select name="outcome" required>${option("", "Choose outcome", "")}${option("Pass", "Pass")}${option("Fail", "Fail")}${option("Pending", "Request retest")}</select></label><label>Testing notes<textarea name="notes" rows="2">${html(task.notes)}</textarea></label><p class="form-error" role="alert" hidden></p><button class="primary">Record outcome</button></form>` : ""}
+    ${child ? `<div class="callout"><strong>Linked QA subtask</strong><div>${canViewChild ? button(html(child.id + " · " + child.outcome), "task", child.id, "link") : html(child.outcome)} · ${html(personName(child.assignee))}</div>${state.settings[task.project].gate && child.outcome !== "Pass" ? "<small>Closing this task requires a QA pass.</small>" : ""}</div>` : ""}
+    ${task.parent ? `<div class="callout"><strong>Overall QA outcome · ${html(task.outcome)}</strong><div>Parent ${button(task.parent, "task", task.parent, "link")}</div>${task.notes && !task.qaReport ? `<p class="description">${html(task.notes)}</p>` : ""}</div>${qaReport(task)}` : ""}
+    ${qaAllowed ? qaOutcomeForm(task) : ""}
     <div class="dialog-actions">${deletes ? button("Delete task", "confirm-delete", task.id, "danger") : ""}${edits ? button("Edit task", "edit", task.id, "primary") : ""}</div>`);
 }
 function byId(id) { return state.tasks.find(t => t.id === id); }
@@ -304,11 +414,32 @@ function filterTasks() {
     (t.title + " " + t.id + " " + personName(t.assignee)).toLowerCase().includes(query.toLowerCase()));
   document.querySelector("#task-results").innerHTML = taskResults(tasks);
 }
+function refreshTeam(id) {
+  if (!canOpenAccess()) page = "board";
+  if (!TMS.can(state, actor, "view", project)) project = readable()[0]?.id || project;
+  render();
+  const team = document.getElementById("team-" + id);
+  if (team) { team.open = true; team.querySelector("summary").focus(); }
+}
+function rememberActor() {
+  try { sessionStorage.setItem(sessionKey, actor); }
+  catch { /* Keep the demo session in memory when storage is unavailable. */ }
+}
 const actions = {
+  "choose-demo-user"(id) {
+    if (signedIn || !Object.hasOwn(people, id)) return;
+    const input = document.querySelector("#login-email");
+    input.value = demoEmail(id);
+    document.querySelector('[data-form="login"] .form-error').hidden = true;
+    input.focus();
+  },
   "confirm-passkey"() {
-    try { sessionStorage.setItem(sessionKey, "active"); }
-    catch { /* Keep the demo session in memory when storage is unavailable. */ }
+    if (signedIn || !dialog.open || !Object.hasOwn(people, pendingActor)) return;
+    actor = pendingActor;
+    pendingActor = null;
+    rememberActor();
     signedIn = true;
+    project = readable()[0]?.id || project;
     dialog.close();
     render();
     window.scrollTo(0, 0);
@@ -319,6 +450,7 @@ const actions = {
     try { sessionStorage.removeItem(sessionKey); }
     catch { /* The in-memory demo session is cleared below. */ }
     signedIn = false;
+    pendingActor = null;
     actor = "danial";
     project = "TMS";
     page = "board";
@@ -331,7 +463,9 @@ const actions = {
     document.querySelector("#login-email").focus();
   },
   page(value) {
-    if (["access", "settings", "audit"].includes(value)) TMS.requireAccess(state, actor, "configure", "", value);
+    if (value === "access") TMS.requireAccess(state, actor, "access teams", "", value);
+    if (["settings", "audit"].includes(value)) TMS.requireAccess(state, actor, "configure", "", value);
+    if (value === "qa" && !qaProjects().length) TMS.requireAccess(state, actor, "view QA queue", project, "QA Queue");
     page = value;
     render();
     window.scrollTo(0, 0);
@@ -349,7 +483,22 @@ const actions = {
   new() { taskForm(); },
   task: openTask,
   edit(value) { taskForm(byId(value)); },
-  close() { dialog.close(); },
+  close() { pendingActor = null; dialog.close(); },
+  "confirm-remove-member"(value) {
+    const [id, member] = value.split(":");
+    TMS.requireAccess(state, actor, "manage team", id);
+    const projectName = projects.find(p => p.id === id).name;
+    modal("Remove " + html(personName(member)) + " from " + html(projectName) + "?", `
+      <p>Their team role will end. Their tasks stay in the project so they can be reassigned.</p>
+      <div class="dialog-actions">${button("Cancel", "close")}${button("Remove member", "remove-member", value, "danger")}</div>`);
+  },
+  "remove-member"(value) {
+    const [id, member] = value.split(":");
+    TMS.removeTeamMember(state, actor, id, member);
+    dialog.close();
+    refreshTeam(id);
+    notify(personName(member) + " removed from the project team.");
+  },
   "confirm-delete"(id) {
     modal("Delete " + id + "?", `<p>The task and its linked QA subtask will be removed. The deletion will appear in the audit trail.</p>
       <div class="dialog-actions">${button("Cancel", "task", id)}${button("Delete task", "delete", id, "danger")}</div>`);
@@ -359,7 +508,7 @@ const actions = {
     dialog.close(); render(); notify("Task deleted and audited.");
   },
   read(id) {
-    const notice = state.outbox.find(n => n.id === id && n.recipient === actor);
+    const notice = visibleNotifications().find(n => n.id === id);
     if (notice) { notice.read = true; TMS.save(state); render(); }
   },
   reminders() { TMS.reminders(state); render(); notify("Due-date check complete."); },
@@ -381,26 +530,75 @@ document.addEventListener("click", event => {
 });
 app.addEventListener("input", event => {
   if (event.target.id === "query") { query = event.target.value; filterTasks(); }
+  if (event.target.id === "login-email") document.querySelector('[data-form="login"] .form-error').hidden = true;
 });
 app.addEventListener("change", event => {
+  const select = event.target;
+  if (select.id === "change-user") {
+    if (!signedIn || !Object.hasOwn(people, select.value) || select.value === actor) return;
+    actor = select.value;
+    rememberActor();
+    if (page === "access" && !canOpenAccess()) page = "board";
+    if (["settings", "audit"].includes(page) && !TMS.can(state, actor, "configure")) page = "board";
+    if (page === "qa" && !qaProjects().length) page = "board";
+    if (!TMS.can(state, actor, "view", project)) project = readable()[0]?.id || project;
+    query = "";
+    mine = false;
+    render();
+    document.querySelector("#change-user").focus();
+    return;
+  }
+  if (select.dataset.qaTask) {
+    const task = byId(select.dataset.qaTask);
+    const index = Number(select.dataset.caseIndex);
+    try {
+      if (!task) throw new Error("The QA task is no longer available.");
+      TMS.recordTestCaseResult(state, actor, task, index, select.value);
+      select.closest(".qa-task").querySelector("[data-qa-progress]").textContent = caseProgress(task);
+    } catch (error) {
+      select.value = task?.testCases?.[index]?.result || "Pending";
+      notify(error.message, true);
+    }
+    return;
+  }
   if (event.target.id === "mine") { mine = event.target.checked; filterTasks(); }
-  if (event.target.id !== "actor") return;
-  actor = event.target.value;
-  if (["access", "settings", "audit"].includes(page) && people[actor].role !== "Admin") page = "board";
-  if (!TMS.scoped(state, actor, project)) project = readable()[0]?.id || project;
-  render();
-  document.querySelector("#actor").focus();
 });
-document.addEventListener("submit", event => {
+document.addEventListener("submit", async event => {
   const form = event.target;
   const type = form.dataset.form;
   if (!type) return;
   event.preventDefault();
   const data = new FormData(form);
   try {
+    if (type === "test-cases") {
+      const task = byId(form.dataset.id);
+      if (!task) throw new Error("The QA task is no longer available.");
+      TMS.requireAccess(state, actor, "qa", task.project, task.id);
+      const file = data.get("testCases");
+      if (!file?.size || !/\.csv$/i.test(file.name)) throw new Error("Select a CSV file with test cases.");
+      if (file.size > 1024 * 1024) throw new Error("Upload a CSV of 1 MB or less.");
+      const uploader = actor;
+      const submit = form.querySelector("button[type=submit], button:not([type])");
+      submit.disabled = true;
+      try {
+        const csv = await file.text();
+        if (!signedIn || actor !== uploader || !form.isConnected) return;
+        const count = TMS.importTestCases(state, uploader, task.id, csv);
+        render();
+        const item = document.getElementById("queue-" + task.id);
+        item.open = true;
+        item.querySelector("summary").focus();
+        notify(count + (count === 1 ? " test case uploaded." : " test cases uploaded."));
+      } finally { submit.disabled = false; }
+      return;
+    }
     if (type === "login") {
+      if (signedIn) return;
       const email = String(data.get("email")).trim();
-      modal("Confirm passkey · Preview", `<p>Continue to the demo workspace as <strong class="login-address">${html(email)}</strong>.</p>
+      pendingActor = Object.keys(people).find(id => demoEmail(id).toLowerCase() === email.toLowerCase()) || null;
+      if (!pendingActor) throw new Error("Choose a demo user or enter their Penril email.");
+      form.querySelector(".form-error").hidden = true;
+      modal("Confirm passkey · Preview", `<p>Continue to the demo workspace as <strong class="login-address">${html(demoEmail(pendingActor))}</strong>.</p>
         <p class="login-note">This prompt simulates device verification.</p>
         <div class="dialog-actions">${button("Cancel", "close")}${button("Confirm demo passkey", "confirm-passkey", "", "login-primary")}</div>`);
       return;
@@ -414,8 +612,27 @@ document.addEventListener("submit", event => {
     }
     if (type === "qa") {
       const task = byId(form.dataset.id);
-      TMS.recordQA(state, actor, task, data.get("outcome"), data.get("notes"));
-      render(); showTask(task); notify("QA outcome recorded.");
+      const outcome = data.get("outcome");
+      TMS.recordQA(state, actor, task, outcome, Object.fromEntries(data));
+      render();
+      const queueItem = document.getElementById("queue-" + task.id);
+      if (queueItem) queueItem.open = true;
+      showTask(task);
+      notify(outcome === "Pending" ? "Retest requested." : "QA outcome recorded.");
+      return;
+    }
+    if (type === "project-team") {
+      const id = form.dataset.project;
+      TMS.saveTeamRoles(state, actor, id, Object.fromEntries(data));
+      refreshTeam(id);
+      notify("Project roles saved.");
+      return;
+    }
+    if (type === "add-team-member") {
+      const id = data.get("project");
+      TMS.addTeamMember(state, actor, id, data.get("person"));
+      refreshTeam(id);
+      notify("Team member added with their default role.");
       return;
     }
     TMS.requireAccess(state, actor, "configure", "", type);
@@ -434,15 +651,7 @@ document.addEventListener("submit", event => {
       projects.push({ id, name, customer, color: "violet" });
       state.settings[id] = { gate: true, qa: "" };
     }
-    if (type === "project-team") {
-      const id = form.dataset.project;
-      if (!projects.some(p => p.id === id)) throw new Error("Choose an existing project.");
-      state.projectRoles[id] = Object.fromEntries(Object.keys(people)
-        .map(personId => [personId, data.get(personId)])
-        .filter(([, role]) => ["PM", "Member", "QA", "Viewer", "none"].includes(role)));
-    }
     if (type === "permissions") for (const role of Object.keys(state.permissions)) state.permissions[role] = data.getAll(role);
-    if (type === "grants") for (const id of Object.keys(people)) state.grants[id] = data.getAll(id);
     if (type === "project-settings") for (const p of projects) state.settings[p.id] = { gate: data.has(p.id + "-gate"), qa: data.get(p.id + "-qa") };
     if (type === "rules") for (const [id, rule] of Object.entries(state.rules)) {
       Object.assign(rule, { audience: data.get(id + "-audience"), wording: data.get(id + "-wording"), email: data.has(id + "-email"), push: data.has(id + "-push") });

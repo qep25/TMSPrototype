@@ -2,13 +2,22 @@
 
 const TMS = (() => {
   const people = {
-    danial: { name: "Ali", role: "Member", initials: "AL", color: "blue" },
-    aina: { name: "Abu", role: "PM", initials: "AB", color: "rose" },
-    sara: { name: "Hong", role: "QA", initials: "HO", color: "violet" },
-    imran: { name: "Keevan", role: "Viewer", initials: "KE", color: "green" },
-    admin: { name: "Raju", role: "Admin", initials: "RA", color: "amber" },
-    gabby: { name: "Hajar", role: "Member", initials: "HA", color: "green" }
+    danial: { name: "Ali", position: "Project Manager", initials: "AL", color: "blue" },
+    aina: { name: "Abu", position: "Senior Developer", initials: "AB", color: "rose" },
+    sara: { name: "Hong", position: "QA", initials: "HO", color: "violet" },
+    imran: { name: "Keevan", position: "Developer", initials: "KE", color: "green" },
+    admin: { name: "Raju", position: "Admin", initials: "RA", color: "amber" },
+    gabby: { name: "Hajar", position: "Senior QA", initials: "HA", color: "green" }
   };
+  const positionRoles = {
+    Admin: ["Admin"],
+    "Project Manager": ["PM", "Viewer"],
+    "Senior Developer": ["Member", "PM", "Viewer"],
+    Developer: ["Member", "Viewer"],
+    "Senior QA": ["QA", "PM", "Viewer"],
+    QA: ["QA", "Viewer"]
+  };
+  const allowedRoles = actor => positionRoles[people[actor]?.position] || [];
   const legacyQaRoutes = new Map([
     ["danial", "Danial", "Person 1"], ["aina", "Aina", "Person 2"], ["sara", "Sara", "Person 3"],
     ["imran", "Imran", "Person 4"], ["admin", "Alex", "Person 5"], ["gabby", "Gabby", "Person 6"]
@@ -82,14 +91,15 @@ const TMS = (() => {
         const saved = state.projects.find(project => project.id === demo.id);
         if (saved) saved.name = demo.name;
       }
-      return state;
+      return migrateTeams(state);
     }
     state.projects = demoProjects.map(project => ({ ...project }));
     state.clients = [...new Set([...state.projects.map(p => p.customer), ...clientNames])];
     state.grants.gabby = [];
     state.projectRoles = {
-      MBB: { danial: "Member", aina: "Member", gabby: "PM" },
-      CAS: { danial: "Member", aina: "Member", gabby: "Viewer" },
+      TMS: { imran: "Viewer" },
+      MBB: { danial: "PM", aina: "Member", gabby: "PM" },
+      CAS: { danial: "PM", aina: "Member", gabby: "Viewer" },
       BSN: { aina: "Member" },
       AGRO: { aina: "Member" }
     };
@@ -101,24 +111,42 @@ const TMS = (() => {
     ]) {
       state.tasks.push({ id: project + "-" + state.next++, project, title, assignee, status: "To do", priority: "Medium", due: plus(state.date, 4), description: "" });
     }
+    return migrateTeams(state);
+  }
+  function migrateTeams(state) {
+    if (state.teamVersion === 1) return state;
+    for (const project of state.projects) {
+      const previous = state.projectRoles[project.id] || {};
+      const team = {};
+      for (const actor of Object.keys(people)) {
+        const priorRole = previous[actor];
+        const granted = state.grants[actor]?.some(value => value === project.id || value === "customer:" + project.customer);
+        if (priorRole === "none" || (!priorRole && !granted)) continue;
+        const roles = allowedRoles(actor);
+        team[actor] = roles.includes(priorRole) ? priorRole : roles[0];
+      }
+      state.projectRoles[project.id] = team;
+    }
+    state.teamVersion = 1;
     return state;
   }
   function save(state) { localStorage.setItem(key, JSON.stringify(state)); }
   function roleFor(state, actor, projectId) {
-    const project = (state.projects || projects).find(p => p.id === projectId);
-    if (!project) return null;
-    const explicitRole = state.projectRoles?.[projectId]?.[actor];
-    if (explicitRole) return explicitRole === "none" ? null : explicitRole;
-    return state.grants[actor]?.some(grant => grant === project.id || grant === "customer:" + project.customer) ? people[actor].role : null;
+    return state.projectRoles?.[projectId]?.[actor] || null;
   }
   const scoped = (state, actor, projectId) => !!roleFor(state, actor, projectId);
+  const isPM = (state, actor) => state.projects.some(project => roleFor(state, actor, project.id) === "PM");
   function can(state, actor, action, project) {
-    if (action === "configure") return people[actor].role === "Admin";
+    const admin = people[actor]?.position === "Admin";
+    if (action === "configure") return admin;
+    if (action === "access teams") return admin || isPM(state, actor);
+    if (!state.projects.some(item => item.id === project)) return false;
     const role = roleFor(state, actor, project);
-    if (!role) return false;
-    if (action === "view") return true;
+    if (action === "manage team") return admin || role === "PM";
+    if (action === "view") return admin || !!role || isPM(state, actor);
+    if (action === "view QA queue") return role === "QA" || role === "PM";
     if (action === "qa") return role === "QA";
-    return state.permissions[role].includes(action);
+    return (state.permissions[admin ? "Admin" : role] || []).includes(action);
   }
   function log(state, actor, action, target, detail, result = "OK") {
     state.audit.unshift({ at: new Date().toISOString(), actor, action, target, detail, result });
@@ -129,6 +157,47 @@ const TMS = (() => {
     save(state);
     throw new Error("403 · Access denied. Your role and project scope must allow this action.");
   }
+  function addTeamMember(state, actor, project, member) {
+    requireAccess(state, actor, "configure", project);
+    if (!state.projects.some(item => item.id === project) || !allowedRoles(member).length) throw new Error("Choose a project and team member.");
+    if (scoped(state, member, project)) throw new Error("This person is already on the project team.");
+    const team = state.projectRoles[project] ??= {};
+    team[member] = allowedRoles(member)[0];
+    log(state, actor, "Team member added", project, people[member].name + " · " + team[member]);
+    save(state);
+  }
+  function removeTeamMember(state, actor, project, member) {
+    requireAccess(state, actor, "manage team", project);
+    const role = roleFor(state, member, project);
+    if (!role) throw new Error("This person is no longer on the project team.");
+    const settings = state.settings[project];
+    const previousQa = settings.qa;
+    delete state.projectRoles[project][member];
+    if (previousQa === member) settings.qa = "";
+    log(state, actor, "Team member removed", project, people[member].name + " · " + role);
+    try { save(state); }
+    catch (error) {
+      state.projectRoles[project][member] = role;
+      settings.qa = previousQa;
+      state.audit.shift();
+      throw error;
+    }
+  }
+  function saveTeamRoles(state, actor, project, changes) {
+    requireAccess(state, actor, "manage team", project);
+    const team = state.projectRoles[project] || {};
+    for (const [member, role] of Object.entries(changes)) {
+      if (!scoped(state, member, project) || !allowedRoles(member).includes(role)) {
+        log(state, actor, "manage team", project, "The member or role is not eligible for this project.", "403");
+        save(state);
+        throw new Error("403 · Choose an existing team member and a role allowed by their position.");
+      }
+    }
+    if (!Object.keys(changes).length) return;
+    Object.assign(team, changes);
+    log(state, actor, "Project roles saved", project, Object.keys(changes).length + " roles submitted");
+    save(state);
+  }
   function send(state, type, task, actor, detail, forcedRecipient, excludedRecipient) {
     const rule = state.rules[type];
     const channels = ["email", "push"].filter(channel => rule[channel]);
@@ -137,7 +206,7 @@ const TMS = (() => {
     if (forcedRecipient) recipients = [forcedRecipient];
     recipients = recipients.filter(id => id && id !== excludedRecipient && scoped(state, id, task.project) && !(type === "update" && !forcedRecipient && id === actor));
     for (const recipient of recipients) {
-      state.outbox.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36), recipient, task: task.id, type, channels,
+      state.outbox.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36), recipient, task: task.id, project: task.project, type, channels,
         mode: type === "update" && rule.digest && !forcedRecipient ? "Digest" : "Immediate", wording: rule.wording, detail, date: state.date, read: false });
     }
   }
@@ -182,14 +251,47 @@ const TMS = (() => {
     save(state);
     return task;
   }
-  function recordQA(state, actor, task, outcome, notes) {
+  function testCaseSummary(task) {
+    const cases = task.testCases || [];
+    const passed = cases.filter(item => item.result === "Pass").length;
+    const failed = cases.filter(item => item.result === "Fail").length;
+    return { total: cases.length, passed, failed, pending: cases.length - passed - failed };
+  }
+  function recordTestCaseResult(state, actor, task, index, result) {
+    requireAccess(state, actor, "qa", task.project, task.id);
+    const testCase = task.parent && task.testCases?.[index];
+    if (!testCase || !["Pending", "Pass", "Fail"].includes(result)) throw new Error("Choose a valid test case result.");
+    if (task.outcome !== "Pending") throw new Error("Request a retest before changing case results.");
+    const previous = testCase.result || "Pending";
+    if (previous === result) return;
+    testCase.result = result;
+    log(state, actor, "Test case result recorded", task.id, "Case " + (index + 1) + " · " + previous + " → " + result);
+    try { save(state); }
+    catch (error) {
+      testCase.result = previous;
+      state.audit.shift();
+      throw error;
+    }
+  }
+  function recordQA(state, actor, task, outcome, details = {}) {
     requireAccess(state, actor, "qa", task.project, task.id);
     if (!task.parent || !["Pass", "Fail", "Pending"].includes(outcome)) throw new Error("Choose a valid QA outcome.");
     const parent = state.tasks.find(item => item.id === task.parent);
+    if (outcome === "Pending") {
+      if (task.outcome === "Pending") throw new Error("This QA run is already pending.");
+      for (const testCase of task.testCases || []) testCase.result = "Pending";
+    } else {
+      if (task.outcome !== "Pending") throw new Error("Request a retest before recording another outcome.");
+      const summary = testCaseSummary(task);
+      if (!summary.total || summary.pending) throw new Error("Upload test cases and mark each case Pass or Fail before recording the overall outcome.");
+      if (outcome !== (summary.failed ? "Fail" : "Pass")) throw new Error("Choose Fail if any case failed, or Pass if all cases passed.");
+      const report = Object.fromEntries(["rootCause", "solution", "comment"].map(field => [field, String(details[field] ?? "").trim()]));
+      if (Object.values(report).some(value => !value)) throw new Error("Enter a root cause, solution, and comment.");
+      task.qaReport = { ...report, outcome };
+    }
     task.outcome = outcome;
-    task.notes = notes;
     task.status = outcome === "Pending" ? "To do" : "Done";
-    log(state, actor, "QA " + (outcome === "Pending" ? "retest requested" : outcome.toLowerCase()), task.id, notes || parent.title);
+    log(state, actor, "QA " + (outcome === "Pending" ? "retest requested" : outcome.toLowerCase()), task.id, outcome === "Pending" ? parent.title : task.qaReport.comment);
     const reopens = outcome === "Fail" || (outcome === "Pending" && state.settings[parent.project].gate && parent.status === "Done");
     if (reopens) {
       parent.status = "In progress";
@@ -198,6 +300,61 @@ const TMS = (() => {
     }
     send(state, "update", parent, actor, "QA " + outcome.toLowerCase() + " · " + parent.title, undefined, reopens ? parent.assignee : undefined);
     save(state);
+  }
+  function parseTestCases(csv) {
+    const rows = [];
+    let row = [], cell = "", quoted = false, closedQuote = false;
+    const endCell = () => { row.push(cell.trim()); cell = ""; closedQuote = false; };
+    const endRow = () => {
+      endCell();
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+    };
+    csv = csv.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    for (let i = 0; i < csv.length; i++) {
+      const char = csv[i];
+      if (quoted) {
+        if (char === '"' && csv[i + 1] === '"') { cell += '"'; i++; }
+        else if (char === '"') { quoted = false; closedQuote = true; }
+        else cell += char;
+      } else if (char === ",") endCell();
+      else if (char === "\n") endRow();
+      else if (char === '"' && !cell && !closedQuote) quoted = true;
+      else if (char === '"' || closedQuote) throw new Error("Check the CSV for misplaced quotation marks.");
+      else cell += char;
+    }
+    if (quoted) throw new Error("A quoted CSV field is missing its closing quotation mark.");
+    endRow();
+    const headers = rows.shift()?.map(value => value.toLowerCase()) || [];
+    const fields = ["title", "steps", "expected_result"];
+    if (!headers.includes("title") || headers.some(h => !fields.includes(h)) || new Set(headers).size !== headers.length) {
+      throw new Error("Use the CSV template with a title column and optional steps and expected_result columns.");
+    }
+    if (!rows.length) throw new Error("Add at least one test case below the header.");
+    return rows.map((values, i) => {
+      if (values.length !== headers.length || !values[headers.indexOf("title")]) {
+        throw new Error("Test case row " + (i + 2) + " needs a title and the same number of columns as the header.");
+      }
+      const fieldsByName = Object.fromEntries(headers.map((h, index) => [h, values[index]]));
+      return { title: fieldsByName.title, steps: fieldsByName.steps || "", expected: fieldsByName.expected_result || "" };
+    });
+  }
+  function importTestCases(state, actor, taskId, csv) {
+    const task = state.tasks.find(item => item.id === taskId && item.parent);
+    if (!task) throw new Error("The QA task is no longer available.");
+    requireAccess(state, actor, "qa", task.project, task.id);
+    if (task.outcome !== "Pending") throw new Error("Request a retest to upload more test cases.");
+    const cases = parseTestCases(csv);
+    const originalCases = task.testCases;
+    task.testCases = [...(originalCases || []), ...cases];
+    log(state, actor, "Test cases imported", task.id, cases.length + " test cases added");
+    try { save(state); }
+    catch {
+      task.testCases = originalCases;
+      state.audit.shift();
+      throw new Error("The browser could not save this upload. Check available browser storage.");
+    }
+    return cases.length;
   }
   function removeTask(state, actor, task) {
     requireAccess(state, actor, "delete", task.project, task.id);
@@ -220,5 +377,5 @@ const TMS = (() => {
     }
     save(state);
   }
-  return { people, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, can, log, requireAccess, childOf, saveTask, recordQA, removeTask, reminders };
+  return { people, positionRoles, allowedRoles, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, can, log, requireAccess, addTeamMember, removeTeamMember, saveTeamRoles, childOf, saveTask, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
 })();

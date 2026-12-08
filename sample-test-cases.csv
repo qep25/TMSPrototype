@@ -1,0 +1,16 @@
+title,steps,expected_result
+Create a QA subtask,"1. Open Project 1 as Ali.
+2. Create a new task with Needs testing enabled.
+3. Open the saved task.","The task shows one linked QA subtask with a Pending outcome."
+Prevent duplicate QA subtasks,"1. Open a task that already has a linked QA subtask.
+2. Edit its title and keep Needs testing enabled.
+3. Save the changes.","The task still has exactly one linked QA subtask."
+Block closure while testing is pending,"1. Use a project where the QA closure rule is enabled.
+2. Open a task with a pending QA subtask as Ali.
+3. Set the task status to Done and save.","The app blocks the save and explains that a QA pass is required."
+Reopen the parent after a failed test,"1. Switch to Hong and open the linked QA subtask.
+2. Record Fail with a test note.
+3. Open the parent task.","The QA outcome is Fail and the parent is In progress."
+Allow closure after a QA pass,"1. Switch to Hong and record Pass on the linked QA subtask.
+2. Switch to Ali and edit the parent task.
+3. Set the parent task to Done and save.","The task saves successfully and appears in the Done column."
