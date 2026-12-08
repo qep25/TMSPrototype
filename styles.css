@@ -61,6 +61,7 @@ nav { display: grid; gap: .22rem; margin-bottom: 1.6rem; }
 .crumb, .identity, .inline, .project-label, .filters, .check { display: flex; align-items: center; gap: .65rem; }
 .crumb { color: var(--muted); }
 .crumb strong { color: #20253c; }
+.identity strong { min-width: 0; overflow-wrap: anywhere; }
 main { max-width: 1520px; margin: auto; padding: clamp(1rem, 3vw, 2.6rem); }
 .project-label { font-size: .875rem; font-weight: 650; color: #535772; margin-bottom: .85rem; }
 .project-icon, .metric-icon { display: inline-grid; place-items: center; border-radius: .45rem; min-width: 1.5rem; height: 1.5rem; font-weight: 750; flex: none; }

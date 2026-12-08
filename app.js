@@ -37,6 +37,7 @@ const qaProjects = () => projects.filter(p => TMS.can(state, actor, "view QA que
 const canOpenAccess = () => TMS.can(state, actor, "access teams");
 const dateText = value => value ? new Intl.DateTimeFormat("en-MY", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(value)) : "—";
 const personName = id => id === "support-portal" ? "Support Portal" : people[id]?.name || "QA queue";
+const userLabel = person => person.name + " (" + person.position + ")";
 const activePeople = () => Object.entries(people).filter(([id]) => TMS.activeStaff(state, id));
 const demoEmail = TMS.staffEmail;
 const links = [["board", "▦", "Project board"], ["assignments", "✓", "My assignments"], ["qa", "◇", "QA Queue"], ["inbox", "♧", "Notifications"], ["review", "☷", "Review guide"]];
@@ -87,7 +88,7 @@ function renderLogin() {
         <section class="demo-users" aria-labelledby="demo-users-heading">
           <h2 id="demo-users-heading">Choose a demo user</h2>
           <div class="demo-user-options">${activePeople().map(([id, person]) => button(
-            `<strong>${html(person.name)}</strong><small>${html(person.position)}</small>`, "choose-demo-user", id, "demo-user"
+            `<strong>${html(person.name)}</strong><small>(${html(person.position)})</small>`, "choose-demo-user", id, "demo-user"
           )).join("")}</div>
         </section>
         <p class="login-note">Passkey confirmation is simulated in this prototype.</p>
@@ -119,14 +120,14 @@ function render() {
       <footer class="sidebar-footer">
         <label for="change-user">Change user</label>
         <div class="footer-user-controls">
-          <select id="change-user">${activePeople().map(([id, person]) => option(id, person.name, actor)).join("")}</select>
+          <select id="change-user">${activePeople().map(([id, person]) => option(id, userLabel(person), actor)).join("")}</select>
           ${button("Sign out", "sign-out", "", "footer-sign-out")}
         </div>
       </footer>
     </aside>
     <div class="workspace">
       <header class="topbar"><div class="crumb"><span>Workspace</span><span>/</span><strong>${html([...links, ...adminLinks].find(link => link[0] === page)?.[2])}</strong></div>
-        <div class="identity">${avatar(actor)}<strong>${html(personName(actor))}</strong></div>
+        <div class="identity">${avatar(actor)}<strong>${html(userLabel(people[actor]))}</strong></div>
       </header>
       <main>${view}</main>
     </div>`;
@@ -328,7 +329,7 @@ function access() {
   const addMember = `<form class="panel" data-form="add-team-member">
       <h2>Add a team member</h2><p>New members start with the default project role for their position.</p>
       <div class="form-grid"><label>Project<select name="project">${teamProjects.map(p => option(p.id, p.customer + " · " + p.name)).join("")}</select></label>
-        <label>Person<select name="person">${activePeople().map(([id, person]) => option(id, person.name + " (" + person.position + ")")).join("")}</select></label></div>
+        <label>Person<select name="person">${activePeople().map(([id, person]) => option(id, userLabel(person))).join("")}</select></label></div>
       <button class="primary">Add to project</button>
     </form>`;
   if (!admin) return heading("Roles & access", "Manage teams on the projects where you are PM.") + addMember + teams;
