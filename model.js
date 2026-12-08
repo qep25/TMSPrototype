@@ -114,6 +114,8 @@ const TMS = (() => {
     return migrateTeams(state);
   }
   function migrateTeams(state) {
+    state.addedStaff ??= {};
+    Object.assign(people, state.addedStaff);
     state.readGrants ??= [];
     state.disabledStaff ??= [];
     state.portal ??= { approved: ["TMS"], tickets: [] };
@@ -145,6 +147,7 @@ const TMS = (() => {
   }
   const scoped = (state, actor, projectId) => !!roleFor(state, actor, projectId);
   const activeStaff = (state, actor) => Object.hasOwn(people, actor) && !state.disabledStaff.includes(actor);
+  const staffEmail = id => people[id].email || people[id].name + "@penril.net";
   function explicitRead(state, actor, projectId) {
     const project = state.projects.find(item => item.id === projectId);
     return !!project && state.readGrants.some(grant => grant.person === actor &&
@@ -189,6 +192,31 @@ const TMS = (() => {
     if (!enabled) state.disabledStaff.push(member);
     log(state, actor, enabled ? "Staff access enabled" : "Staff access disabled", member, people[member].name);
     save(state);
+  }
+  function addStaff(state, actor, { email, displayName, position, active = true }) {
+    requireAccess(state, actor, "configure", "", "Add User");
+    const address = String(email || "").trim().toLowerCase();
+    const name = String(displayName || "").trim();
+    if (!/^[^\s@]+@penril\.net$/i.test(address) || address.length > 254) throw new Error("Enter a valid Penril email ending in @penril.net.");
+    if (!name || name.length > 80 || !Object.hasOwn(positionRoles, position)) throw new Error("Enter a display name and choose a valid position.");
+    if (Object.keys(people).some(id => staffEmail(id).toLowerCase() === address)) throw new Error("A user with this Penril email already exists.");
+    const id = "staff-" + crypto.randomUUID();
+    const words = name.split(/\s+/);
+    const initials = (words.length > 1 ? words[0][0] + words.at(-1)[0] : name.slice(0, 2)).toUpperCase();
+    const person = { name, email: address, position, initials, color: "violet" };
+    state.addedStaff[id] = person;
+    people[id] = person;
+    if (!active) state.disabledStaff.push(id);
+    log(state, actor, "Staff user added", address, name + " · " + position + (active ? " · Active" : " · Inactive"));
+    try { save(state); }
+    catch (error) {
+      delete state.addedStaff[id];
+      delete people[id];
+      if (!active) state.disabledStaff.pop();
+      state.audit.shift();
+      throw error;
+    }
+    return id;
   }
   function changeReadGrant(state, actor, person, scope, target, granted) {
     requireAccess(state, actor, "configure", "", "Scope grants");
@@ -476,5 +504,5 @@ const TMS = (() => {
     }
     save(state);
   }
-  return { people, positionRoles, allowedRoles, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, activeStaff, explicitRead, can, log, requireAccess, addTeamMember, changeStaffAccess, changeReadGrant, removeTeamMember, saveTeamRoles, childOf, saveTask, claimQA, savePortalScope, createPortalTask, closePortalTask, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
+  return { people, positionRoles, allowedRoles, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, activeStaff, staffEmail, explicitRead, can, log, requireAccess, addTeamMember, addStaff, changeStaffAccess, changeReadGrant, removeTeamMember, saveTeamRoles, childOf, saveTask, claimQA, savePortalScope, createPortalTask, closePortalTask, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
 })();

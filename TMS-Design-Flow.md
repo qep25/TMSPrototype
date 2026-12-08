@@ -14,6 +14,12 @@ This document combines the team's use cases and requirements with the current Pe
 
 **Production boundary.** The prototype does not authenticate real passkeys. Production should establish the identity from a server-verified sign-in and session. The footer switcher is a demo control.
 
+### Add a staff user manually
+
+1. As Admin, open **Administration → Access Control → + Add User**.
+2. Enter a unique `@penril.net` email and display name. Choose the staff position. **Active** starts checked, following the AMS add-user behavior. Clear it to save the account without enabling sign-in.
+3. Save the account. An active user can use their registered email in the demo passkey flow. Assign the user to a team or add a read grant separately for project access.
+
 ## 2. Roles and project access
 
 A **position** determines the default and allowed project roles. A **project membership** determines a person's role on a specific project. One person can hold different roles on different projects.
@@ -51,7 +57,7 @@ A **position** determines the default and allowed project roles. A **project mem
 
 Project boards show the client, project code, and effective role. A client's projects can have different teams.
 
-Admins can enable or disable a known demo staff account. They can also grant and revoke read access to a whole customer or individual project separately from team membership.
+Admins can manage individual staff accounts in **Access Control**. Under **Roles & access**, they can grant and revoke read access to a whole customer or individual project separately from team membership.
 
 ## 4. Find, assign, and track tasks
 
@@ -121,7 +127,7 @@ Use **Try 403 preview** on the project board to exercise denial. As Raju, open *
 
 | Area | Production requirement | Current prototype or gap |
 | --- | --- | --- |
-| Staff sign-in | Let Penril staff sign in. Complete the **HRM FIDO2 investigation** and confirm how TMS maps sign-in identities to staff records. | Demo email and simulated passkey confirmation. Admin can enable or disable existing demo staff. HRM-backed provisioning, verification, and revocation still need to be designed. |
+| Staff sign-in | Let Penril staff sign in. Complete the **HRM FIDO2 investigation** and confirm how TMS maps sign-in identities to staff records. | Demo email and simulated passkey confirmation. Admin can manually add Penril staff and enable or disable sign-in. The **Active** checkbox is checked by default. HRM-backed provisioning, verification, and revocation still need to be designed. |
 | Customer, project, and team administration | Admin manages customer organizations, projects, roles, and system settings. Organize work by **customer → project → task**. A project PM can add existing Penril staff and assign roles on a managed project. | Admin and project PMs can add existing staff, change project roles, and remove members on projects they manage. Task assignment is separate. |
 | Permission and scope checks | Support configurable roles and explicit customer- or project-level grants. Check both permission and scope on applicable requests, including reads. Deny by default, return audited `403` for forbidden requests from authenticated callers, and audit task changes and deletions. QA alone can record outcomes. System Admin alone can configure the system. | Task permissions are editable for the seeded roles. Explicit customer and project grants are read-only. Admin and users with a PM role on any project still have global board visibility. The 403 and audit flow is simulated locally. |
 | Task and QA workflow | Let eligible staff view, assign, and update tasks, including due dates and status. **Needs testing** creates one linked QA subtask, routed to a named tester or the QA Queue. Failure reopens the parent and notifies its assignee. Parent closure is blocked while QA is open by default, configurable per project. | QA can claim unassigned work and record results. The prototype requires marked test cases plus a root cause, solution, and comment for a final result. The existing closure gate requires **Pass**. The permission for **Needs testing** is configurable. |

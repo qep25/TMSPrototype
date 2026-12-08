@@ -30,7 +30,7 @@ const html = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp
 const option = (value, label, current) => `<option value="${html(value)}" ${value === current ? "selected" : ""}>${html(label)}</option>`;
 const button = (label, action, value = "", css = "") => `<button type="button" class="${css}" data-action="${action}" data-value="${html(value)}">${label}</button>`;
 const empty = message => `<div class="empty">${message}</div>`;
-const avatar = id => id ? `<span class="avatar ${people[id].color}" title="${people[id].name}">${people[id].initials}</span>` : `<span class="avatar neutral" title="QA queue">QA</span>`;
+const avatar = id => id ? `<span class="avatar ${html(people[id].color)}" title="${html(people[id].name)}">${html(people[id].initials)}</span>` : `<span class="avatar neutral" title="QA queue">QA</span>`;
 const selectedProject = () => projects.find(p => p.id === project);
 const readable = () => projects.filter(p => TMS.can(state, actor, "view", p.id));
 const qaProjects = () => projects.filter(p => TMS.can(state, actor, "view QA queue", p.id));
@@ -38,10 +38,10 @@ const canOpenAccess = () => TMS.can(state, actor, "access teams");
 const dateText = value => value ? new Intl.DateTimeFormat("en-MY", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(value)) : "—";
 const personName = id => id === "support-portal" ? "Support Portal" : people[id]?.name || "QA queue";
 const activePeople = () => Object.entries(people).filter(([id]) => TMS.activeStaff(state, id));
-const demoEmail = id => people[id].name + "@penril.net";
+const demoEmail = TMS.staffEmail;
 const links = [["board", "▦", "Project board"], ["assignments", "✓", "My assignments"], ["qa", "◇", "QA Queue"], ["inbox", "♧", "Notifications"], ["review", "☷", "Review guide"]];
-const adminLinks = [["access", "♙", "Roles & access"], ["portal", "◇", "Support Portal demo"], ["settings", "⚙", "Configuration"], ["audit", "▤", "Audit trail"]];
-const adminPages = ["portal", "settings", "audit"];
+const adminLinks = [["access", "♙", "Roles & access"], ["staff", "♙", "Access Control"], ["portal", "◇", "Support Portal demo"], ["settings", "⚙", "Configuration"], ["audit", "▤", "Audit trail"]];
+const adminPages = ["staff", "portal", "settings", "audit"];
 
 function notify(message, error = false) {
   toast.textContent = message;
@@ -106,7 +106,7 @@ function render() {
   } else if (adminPages.includes(page) && !admin) {
     view = heading("403 · Access denied", "This screen requires the system Admin role.");
   } else {
-    view = ({ board, assignments, qa, inbox, review, access, portal, settings, audit })[page]();
+    view = ({ board, assignments, qa, inbox, review, access, staff, portal, settings, audit })[page]();
   }
   app.innerHTML = `
     <aside class="sidebar">
@@ -145,6 +145,8 @@ function card(task) {
 function board() {
   const p = selectedProject();
   const preview = button("Try 403 preview", "preview-denial");
+  if (!readable().length) return heading("Project board", "No projects are available to this account.", preview) +
+    empty("Ask your project manager or an Admin for project access.");
   if (!TMS.can(state, actor, "view", project)) return heading("403 · Access denied", "Choose a project granted to this demo identity.", preview);
   const tasks = state.tasks.filter(t => t.project === project && !t.parent);
   const filtered = tasks.filter(t => (!mine || t.assignee === actor) && (t.title + " " + t.id + " " + personName(t.assignee)).toLowerCase().includes(query.toLowerCase()));
@@ -331,12 +333,6 @@ function access() {
     </form>`;
   if (!admin) return heading("Roles & access", "Manage teams on the projects where you are PM.") + addMember + teams;
   return heading("Roles & access", "Manage teams and permissions across all projects.") + addMember + teams + `
-    <section class="panel"><h2>Staff access</h2><p>Enable or disable access for an existing demo staff account.</p>
-      ${table(["Staff", "Position", "TMS access", "Action"], Object.entries(people).map(([id, person]) => {
-        const enabled = TMS.activeStaff(state, id);
-        return [html(person.name), html(person.position), badge(enabled ? "Enabled" : "Disabled"),
-          id === actor ? "Current user" : button(enabled ? "Disable" : "Enable", "toggle-staff", id)];
-      }))}</section>
     <section class="panel"><h2>Customer and project access grants</h2>
       <p>Give staff read access without adding them to the team. Grants do not permit task edits or QA Queue access.</p>
       <form data-form="read-grant"><div class="form-grid">
@@ -362,6 +358,14 @@ function access() {
     <form class="panel" data-form="permissions"><h2>Task permissions</h2><p>Project members can view tasks. Only QA can record outcomes. Only Admin can configure the system.</p>
     ${table(["Role", "Create", "Edit", "Delete", "Needs testing"], Object.entries(state.permissions).map(([role, actions]) => [role, ...["create", "edit", "delete", "needs testing"].map(action => `<label class="check"><input type="checkbox" aria-label="${role} ${action}" name="${role}" value="${action}" ${actions.includes(action) ? "checked" : ""}></label>`)]))}
     <button class="primary">Save permissions</button></form>`;
+}
+function staff() {
+  return heading("Access Control", "Manage Penril staff accounts and their sign-in access.", button("+ Add User", "add-staff", "", "primary")) +
+    table(["Display name", "Email", "Position", "Status", "Action"], Object.entries(people).map(([id, person]) => {
+      const active = TMS.activeStaff(state, id);
+      return [html(person.name), html(demoEmail(id)), html(person.position), badge(active ? "Active" : "Inactive", active ? "green" : ""),
+        id === actor ? "Current user" : button(active ? "Disable" : "Enable", "toggle-staff", id)];
+    }));
 }
 function portalAssigneeOptions(projectId) {
   return option("", "Choose an eligible assignee", "") +
@@ -568,6 +572,18 @@ const actions = {
     render();
     notify(enabled ? "Staff access enabled." : "Staff access disabled.");
   },
+  "add-staff"() {
+    TMS.requireAccess(state, actor, "configure", "", "Add User");
+    modal("Add User", `<form data-form="add-staff">
+      <label>Email<input name="email" type="email" autocomplete="off" placeholder="name@penril.net" maxlength="254" required autofocus></label>
+      <label>Display name<input name="displayName" maxlength="80" required></label>
+      <label>Position<select name="position" required>${Object.keys(TMS.positionRoles).map(position => option(position, position, "Developer")).join("")}</select></label>
+      <label class="check"><input type="checkbox" name="active" checked> Active</label>
+      <p class="muted">Active accounts can sign in. Assign project access separately.</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">${button("Cancel", "close")}<button class="primary">Add user</button></div>
+    </form>`);
+  },
   "revoke-grant"(index) {
     const grant = state.readGrants[index];
     if (!grant) throw new Error("This grant is no longer available.");
@@ -730,6 +746,13 @@ document.addEventListener("submit", async event => {
       TMS.addTeamMember(state, actor, id, data.get("person"));
       refreshTeam(id);
       notify("Team member added with their default role.");
+      return;
+    }
+    if (type === "add-staff") {
+      const id = TMS.addStaff(state, actor, { ...Object.fromEntries(data), active: data.has("active") });
+      dialog.close();
+      render();
+      notify(personName(id) + " added.");
       return;
     }
     if (type === "read-grant") {
