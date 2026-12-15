@@ -87,10 +87,6 @@ const TMS = (() => {
       if (entry.action === "QA subtask created" && legacyQaRoutes.has(entry.detail)) entry.detail = legacyQaRoutes.get(entry.detail);
     }
     if (state.projects) {
-      for (const demo of demoProjects) {
-        const saved = state.projects.find(project => project.id === demo.id);
-        if (saved) saved.name = demo.name;
-      }
       return migrateTeams(state);
     }
     state.projects = demoProjects.map(project => ({ ...project }));
@@ -118,7 +114,8 @@ const TMS = (() => {
     Object.assign(people, state.addedStaff);
     state.readGrants ??= [];
     state.disabledStaff ??= [];
-    state.portal ??= { approved: ["TMS"], tickets: [] };
+    state.portal ??= { approved: ["TMS", "MBB"], tickets: [] };
+    addSupportDemo(state);
     if (!state.needsTestingPermissionReady) {
       for (const actions of Object.values(state.permissions)) {
         if (actions.includes("create") || actions.includes("edit")) actions.push("needs testing");
@@ -140,6 +137,28 @@ const TMS = (() => {
     }
     state.teamVersion = 1;
     return state;
+  }
+  function addSupportDemo(state) {
+    if (state.supportDemoReady) return;
+    const sample = {
+      TMS: "Task Management Rollout", MOB: "Mobile Approvals", OPS: "Operations Reporting",
+      MBB: "Payment Operations Support", CAS: "CAS Application Support", BSN: "Reconciliation Support", AGRO: "Core Banking Support"
+    };
+    for (const project of state.projects) {
+      if (sample[project.id] && /^Project \d+$/.test(project.name)) project.name = sample[project.id];
+    }
+    const project = "MBB";
+    const assignee = "aina";
+    if (state.projects.some(p => p.id === project) && roleFor(state, assignee, project) && !state.portal.tickets.some(link => link.ticket === "DEMO-7820")) {
+      const task = {
+        id: project + "-" + state.next++, project, assignee, title: "Investigate delayed DuitNow settlement reconciliation",
+        status: "In progress", priority: "High", due: plus(state.date, 1), testing: false,
+        description: "Illustrative support case. The operations team reports that completed transfers are missing from the daily reconciliation view."
+      };
+      state.tasks.push(task);
+      state.portal.tickets.push({ ticket: "DEMO-7820", project, task: task.id, closed: false, severity: "High" });
+    }
+    state.supportDemoReady = true;
   }
   function save(state) { localStorage.setItem(key, JSON.stringify(state)); }
   function roleFor(state, actor, projectId) {
@@ -306,7 +325,9 @@ const TMS = (() => {
   }
   function enforceClosure(state, project, linked, testing) {
     if (state.settings[project].gate && (linked ? linked.outcome !== "Pass" : testing)) {
-      throw new Error("QA closure rule · Record a passing QA outcome before closing this task.");
+      const error = new Error("QA closure rule · Record a passing QA outcome before closing this task.");
+      error.code = "QA_PENDING";
+      throw error;
     }
   }
   function claimQA(state, actor, task) {
@@ -367,6 +388,37 @@ const TMS = (() => {
     send(state, "update", task, "support-portal", task.title);
     save(state);
     return { link, replay: false };
+  }
+  const portalUpdateTypes = ["First reply", "Request information", "Investigation update", "Findings / RCA", "Final resolution", "Closure follow-up"];
+  const canPostPortalUpdate = (state, actor, task) => task.assignee === actor && can(state, actor, "edit", task.project) &&
+    ["Developer", "Senior Developer"].includes(people[actor]?.position);
+  function addProgressUpdate(state, actor, taskId, { channel, progress, message, type }) {
+    const task = state.tasks.find(item => item.id === taskId && !item.parent);
+    if (!task) throw new Error("The task is no longer available.");
+    if (!["internal", "portal"].includes(channel)) throw new Error("Choose an update channel.");
+    const portal = channel === "portal";
+    requireAccess(state, actor, "edit", task.project, task.id);
+    if (portal && !canPostPortalUpdate(state, actor, task)) {
+      log(state, actor, "Portal progress update", task.id, "Only the assigned support engineer can post a customer update.", "403");
+      save(state);
+      throw new Error("403 · Only the assigned support engineer can post a customer update.");
+    }
+    if (portal) {
+      if (!state.portal.tickets.some(link => link.task === task.id)) throw new Error("This task has no linked Portal ticket.");
+      requirePortalScope(state, "Portal progress update", task.project);
+      if (!portalUpdateTypes.includes(type)) throw new Error("Choose a Portal update type.");
+    }
+    const note = String(message ?? "").trim();
+    const percent = Number(progress);
+    if (!note || String(progress ?? "").trim() === "" || !Number.isInteger(percent) || percent < 0 || percent > 100) {
+      throw new Error("Enter a progress value from 0 to 100 and an update note.");
+    }
+    const update = { id: crypto.randomUUID(), at: new Date().toISOString(), actor, progress: percent, message: note, channel, type: portal ? type : "Internal progress" };
+    (task.progressUpdates ??= []).unshift(update);
+    log(state, actor, portal ? "Portal progress synced" : "Internal progress saved", task.id, percent + "% · " + update.type);
+    send(state, "update", task, actor, portal ? "Customer update synced from Support Portal" : "Internal progress updated");
+    save(state);
+    return update;
   }
   function saveTask(state, actor, project, values, existing) {
     requireAccess(state, actor, existing ? "edit" : "create", project, existing?.id);
@@ -504,5 +556,7 @@ const TMS = (() => {
     }
     save(state);
   }
-  return { people, positionRoles, allowedRoles, statuses, priorities, today, plus, daysUntil, seed, load, save, roleFor, scoped, activeStaff, staffEmail, explicitRead, can, log, requireAccess, addTeamMember, addStaff, changeStaffAccess, changeReadGrant, removeTeamMember, saveTeamRoles, childOf, saveTask, claimQA, savePortalScope, createPortalTask, closePortalTask, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
+  return { people, positionRoles, allowedRoles, statuses, priorities, portalUpdateTypes, today, plus, daysUntil, seed, load, save, roleFor, scoped, activeStaff, staffEmail, explicitRead, can, log, requireAccess, addTeamMember, addStaff, changeStaffAccess, changeReadGrant, removeTeamMember, saveTeamRoles, childOf, saveTask, claimQA, savePortalScope, createPortalTask, closePortalTask, canPostPortalUpdate, addProgressUpdate, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
 })();
+
+export default TMS;
