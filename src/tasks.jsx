@@ -2,65 +2,68 @@ import React, { useState } from "react";
 import TMS from "../model.js";
 import { ActionForm, AssigneeSelect, Avatar, Badge, Dialog, Heading, Panel, Select, Status, Table, Tabs, formatDate, formatTime, nameOf } from "./ui.jsx";
 
-export function Board({ state, actor, project, openTask, onNew, onDenied }) {
-  const [layout, setLayout] = useState("board");
+export function Board({ state, actor, projects, project, onProjectChange, initialMine, openTask, onNew, onDenied }) {
+  const [layout, setLayout] = useState("list");
   const [search, setSearch] = useState("");
-  const [onlyMine, setOnlyMine] = useState(false);
+  const [ownership, setOwnership] = useState(initialMine ? "mine" : "all");
+  const [priority, setPriority] = useState("");
   const [mobileLane, setMobileLane] = useState("To do");
-  if (!project) return <Heading title="Project board" description="Ask your project manager for access to a project." />;
-  const tasks = state.tasks.filter(t => t.project === project.id && !t.parent);
+  if (!projects.length) return <Heading title="Tasks" description="Ask your project manager for access to a project." />;
+  const projectById = new Map(projects.map(item => [item.id, item]));
   const query = search.trim().toLowerCase();
-  const filtered = tasks.filter(t => (!onlyMine || t.assignee === actor) && `${t.id} ${t.title} ${nameOf(t.assignee)}`.toLowerCase().includes(query))
-    .sort((a, b) => TMS.priorities.indexOf(b.priority) - TMS.priorities.indexOf(a.priority) || a.due.localeCompare(b.due));
-  const canCreate = TMS.can(state, actor, "create", project.id);
-  const currentRole = TMS.can(state, actor, "configure") ? "Admin" : TMS.roleFor(state, actor, project.id) || "Read only";
+  const filtered = state.tasks.filter(task => {
+    const context = projectById.get(task.project);
+    return context && (!project || task.project === project.id) && (!priority || task.priority === priority) &&
+      (ownership === "mine" ? task.assignee === actor && (!task.parent || TMS.can(state, actor, "view QA queue", task.project)) : !task.parent) &&
+      [task.id, task.title, nameOf(task.assignee), context.customer, context.name].join(" ").toLowerCase().includes(query);
+  }).sort((a, b) => TMS.priorities.indexOf(b.priority) - TMS.priorities.indexOf(a.priority) || (a.due || "").localeCompare(b.due || ""));
+  const creatable = projects.filter(item => TMS.can(state, actor, "create", item.id));
+  const canCreate = project ? creatable.some(item => item.id === project.id) : creatable.length > 0;
   return <>
-    <div className="project-label">{project.customer} <span aria-hidden="true">/</span> {project.id} <Badge>{currentRole}</Badge></div>
-    <Heading title={project.name} description={TMS.projectActive(state, project) ? "Track, assign and verify work for this project." : "Inactive project · Tasks are available for review."}>
-      {canCreate && <button className="primary" onClick={onNew}>New task</button>}
+    <Heading title="Tasks" description={project && !TMS.projectActive(state, project) ? "Inactive project · Tasks are available for review." : "Find and track work across your projects."}>
+      {canCreate && <button className="primary" onClick={() => onNew(project)}>New task</button>}
     </Heading>
-    <div className="metrics">{[["All tasks", tasks.length], ...["In progress", "In QA", "Done"].map(status => [status, tasks.filter(t => t.status === status).length])].map(([label, value]) =>
-      <div className="metric" key={label}><div><span>{label}</span><strong>{value}</strong></div></div>
-    )}</div>
-    <div className="toolbar"><Tabs active={layout} choices={[["board", "Board"], ["list", "List"]]} onChange={setLayout} label="Task layout" />
-      <div className="filters"><input aria-label="Search tasks" type="search" placeholder="Search tasks" value={search} onChange={event => setSearch(event.target.value)} />
-        <label className="check"><input type="checkbox" checked={onlyMine} onChange={event => setOnlyMine(event.target.checked)} /> My tasks</label></div>
+    <div className="task-controls">
+      <label className="select-control">Project<Select values={[["", "All accessible projects"], ...projects.map(item => [item.id, item.customer + " · " + item.name])]}
+        value={project?.id || ""} onChange={event => onProjectChange(event.target.value)} /></label>
+      <label className="select-control">Search tasks<input type="search" placeholder="Title, ID or assignee" value={search} onChange={event => setSearch(event.target.value)} /></label>
+      <label className="select-control">Priority<Select values={[["", "All priorities"], ...TMS.priorities]} value={priority} onChange={event => setPriority(event.target.value)} /></label>
+    </div>
+    <div className="toolbar task-toolbar">
+      <Tabs active={ownership} choices={[["all", "All tasks"], ["mine", "My tasks"]]} onChange={setOwnership} label="Task ownership" />
+      <span className="task-result-count" role="status">{filtered.length} {filtered.length === 1 ? "task" : "tasks"}</span>
+      <Tabs active={layout} choices={[["list", "List"], ["board", "Board"]]} onChange={setLayout} label="Task layout" />
     </div>
     {layout === "board" && <label className="select-control mobile-lane-picker">Task status
-      <Select values={TMS.statuses.map(status => [status, `${status} (${filtered.filter(task => task.status === status).length})`])}
+      <Select values={TMS.statuses.map(status => [status, status + " (" + filtered.filter(task => task.status === status).length + ")"])}
         value={mobileLane} onChange={event => setMobileLane(event.target.value)} />
     </label>}
-    {layout === "list" ? <TaskTable tasks={filtered} openTask={openTask} /> : <div className="board">
+    {layout === "list" ? <Table columns={["Task", "Project", "Priority", "Assignee", "Status", "Due"]} rows={filtered.map(task => [
+      task.id, <button className="link task-title-link" onClick={() => openTask(task.id)}><small>{task.id}</small>{task.title}</button>,
+      <div className="table-project">{projectById.get(task.project).name}<small>{projectById.get(task.project).customer}</small></div>,
+      <Badge tone={task.priority.toLowerCase()}>{task.priority}</Badge>, nameOf(task.assignee), <Status value={task.status} />, formatDate(task.due)
+    ])} empty="No matching tasks." /> : <div className="board">
       {TMS.statuses.map((status, index) => {
-        const items = filtered.filter(t => t.status === status);
-        return <section className={`lane ${status === mobileLane ? "mobile-lane-active" : ""}`} key={status}><header><span className={`status-dot status-${index}`} /><h2>{status}</h2><span className="lane-count">{items.length}</span></header>
-          {items.length ? items.map(task => <button className="task-card" key={task.id} onClick={() => openTask(task.id)}>
-            <span className="card-top"><span className="task-id">{task.id}</span><Badge tone={task.priority.toLowerCase()}>{task.priority}</Badge></span>
-            <strong className="task-title">{task.title}</strong>
-            {TMS.childOf(state, task) && <span className="qa-tag">QA {TMS.childOf(state, task).outcome.toLowerCase()}</span>}
-            <span className="card-footer"><span>{formatDate(task.due)}</span><Avatar id={task.assignee} /></span>
-          </button>) : <p className="empty">No tasks</p>}
+        const items = filtered.filter(task => task.status === status);
+        return <section className={"lane" + (status === mobileLane ? " mobile-lane-active" : "")} key={status}>
+          <header><span className={"status-dot status-" + index} /><h2>{status}</h2><span className="lane-count">{items.length}</span></header>
+          {items.length ? items.map(task => {
+            const qa = TMS.childOf(state, task);
+            return <button className="task-card" key={task.id} onClick={() => openTask(task.id)}>
+              <span className="card-top"><span className="task-id">{task.id}</span><Badge tone={task.priority.toLowerCase()}>{task.priority}</Badge></span>
+              <strong className="task-title">{task.title}</strong>
+              {!project && <small className="task-project">{projectById.get(task.project).name}</small>}
+              {qa && <span className="qa-tag">QA {qa.outcome.toLowerCase()}</span>}
+              <span className="card-footer"><span>{formatDate(task.due)}</span><Avatar id={task.assignee} /></span>
+            </button>;
+          }) : <p className="empty">No tasks</p>}
         </section>;
-      })}</div>}
+      })}
+    </div>}
     <div className="minor-actions"><button className="link" onClick={onDenied}>Try 403 preview</button></div>
   </>;
 }
-function TaskTable({ tasks, openTask, projectName }) {
-  return <Table columns={["Task", ...(projectName ? ["Project"] : []), "Priority", "Assignee", "Status", "Due"]} rows={tasks.map(task => [
-    task.id, <button className="link" onClick={() => openTask(task.id)}>{task.id} · {task.title}</button>,
-    ...(projectName ? [projectName(task.project)] : []), task.priority, nameOf(task.assignee), <Status value={task.status} />, formatDate(task.due)
-  ])} empty="No matching tasks." />;
-}
-export function Assignments({ state, actor, projects, openTask, openProject }) {
-  const groups = projects.map(project => [project, state.tasks.filter(t => t.project === project.id && t.assignee === actor &&
-    (!t.parent || TMS.can(state, actor, "view QA queue", project.id))).sort((a, b) => (a.status === "Done") - (b.status === "Done") || a.due.localeCompare(b.due))])
-    .filter(([, tasks]) => tasks.length);
-  return <><Heading title="My assignments" description="See what is assigned to you across clients and projects." />
-    {groups.length ? groups.map(([project, tasks]) => <Panel key={project.id}>
-      <div className="assignment-heading"><div><p>{project.customer}</p><h2>{project.name}</h2></div><button onClick={() => openProject(project.id)}>Open project board</button></div>
-      <TaskTable tasks={tasks} openTask={openTask} />
-    </Panel>) : <div className="empty">You have no assigned tasks.</div>}</>;
-}
+
 export function TaskEditor({ state, actor, project, task, changed, close }) {
   const canFlag = TMS.can(state, actor, "needs testing", project.id);
   return <Dialog title={task ? "Edit " + task.id : "Create a task"} onClose={close}>
@@ -108,7 +111,7 @@ export function TaskView({ state, actor, task, project, canQA, back, edit, remov
   const updates = task.progressUpdates || [];
   const canEdit = TMS.can(state, actor, "edit", project.id);
   return <>
-    <button className="link back-link" onClick={back}>Back to work</button>
+    <button className="link back-link" onClick={back}>Back to tasks</button>
     <div className="project-label">{project.customer} / {project.name} · {task.id}</div>
     <Heading title={task.title} description={ticket ? `Linked to Support Portal ticket ${ticket.ticket}` : "Internal project task"}>
       {canEdit && <button className="primary" onClick={edit}>Edit task</button>}

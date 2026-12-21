@@ -3,30 +3,36 @@ import TMS from "../model.js";
 import { ActionForm, Badge, Dialog, Heading, Panel, ProjectSelect, Select, Table, Tabs, availableStaff, formatTime, nameOf, userLabel } from "./ui.jsx";
 
 export function Access({ state, actor, changed, confirm, initialProject }) {
-  const admin = TMS.can(state, actor, "configure");
   const managed = state.projects.filter(p => TMS.can(state, actor, "manage team", p.id));
-  const [tab, setTab] = useState("teams");
+  const [editor, setEditor] = useState(null);
   const [selected, setSelected] = useState(initialProject || managed[0]?.id || "");
   const project = managed.find(p => p.id === selected) || managed[0];
   const members = Object.keys(TMS.people).filter(id => project && TMS.scoped(state, id, project.id));
   const eligible = availableStaff(state).filter(id => !members.includes(id));
-  return <><Heading title="Project teams" description={admin ? "Assign staff and project roles. Use the access tabs to manage grants and permissions." : "Add existing staff and manage roles on the projects you lead."} />
-    {admin && <Tabs active={tab} onChange={setTab} label="Access sections" choices={[["teams", "Team membership"], ["access", "Project access"], ["roles", "Role permissions"]]} />}
-    {tab === "teams" && project && <>
-      <Panel title="Add a team member">
-        <ActionForm key={project.id} submit="Add to project" onSave={values => { TMS.addTeamMember(state, actor, project.id, values.member); changed("Team member added."); }}>
-          <label>Project<ProjectSelect projects={managed} value={project.id} onChange={event => setSelected(event.target.value)} /></label>
-          <label>Existing Penril staff<Select name="member" required values={[["", eligible.length ? "Select a person" : "No eligible staff available"], ...eligible.map(id => [id, userLabel(id)])]} /></label>
-          <p>New members receive the default role for their position. Assign individual tasks from the project board.</p>
-        </ActionForm>
+  const close = () => setEditor(null);
+  return <><Heading title="Project Team" description="Manage team members, project roles, and the default task assignee.">
+    {project && <button className="primary" onClick={() => setEditor("member")} disabled={!eligible.length}>Add a team member</button>}
+  </Heading>
+    {!project && <p className="empty">There are no projects you can manage.</p>}
+    {project && <>
+      <Panel className="team-context"><label className="select-control">Project<ProjectSelect projects={managed} value={project.id} onChange={event => setSelected(event.target.value)} /></label>
+        <div><span className="muted">Default task assignee</span><strong>{nameOf(TMS.defaultAssignee(state, project.id))}</strong></div>
+        <button onClick={() => setEditor("assignee")}>Change assignee</button>
       </Panel>
-      <Panel title="Default task assignee">
-        <ActionForm key={project.id + members.join(":")} submit="Save default assignee" onSave={values => {
-          TMS.saveDefaultAssignee(state, actor, project.id, values.assignee); changed("Default assignee saved.");
+      {editor === "member" && <Dialog title="Add a team member" onClose={close}>
+        <ActionForm submit="Add to project" cancel={close} onSave={values => { TMS.addTeamMember(state, actor, project.id, values.member); close(); changed("Team member added."); }}>
+          <p>{project.customer} · {project.name}</p>
+          <label>Existing Penril staff<Select name="member" required values={[["", eligible.length ? "Select a person" : "No eligible staff available"], ...eligible.map(id => [id, userLabel(id)])]} /></label>
+          <p>New members receive the default role for their position.</p>
+        </ActionForm>
+      </Dialog>}
+      {editor === "assignee" && <Dialog title="Default task assignee" onClose={close}>
+        <ActionForm submit="Save default assignee" cancel={close} onSave={values => {
+          TMS.saveDefaultAssignee(state, actor, project.id, values.assignee); close(); changed("Default assignee saved.");
         }}>
           <label>Default assignee<Select name="assignee" defaultValue={TMS.defaultAssignee(state, project.id)} values={[["", "No default"], ...members.filter(id => TMS.activeStaff(state, id)).map(id => [id, userLabel(id)])]} /></label>
         </ActionForm>
-      </Panel>
+      </Dialog>}
       <Panel title={`${project.name} team`}>
         <ActionForm key={project.id + members.join(":")} submit="Save roles" onSave={values => { TMS.saveTeamRoles(state, actor, project.id, values); changed("Team roles saved."); }}>
           <div className="project-role-groups">{["PM", "Member", "QA", "Viewer", "Admin", ...Object.keys(state.customRoles)].filter(role =>
@@ -46,19 +52,17 @@ export function Access({ state, actor, changed, confirm, initialProject }) {
         </ActionForm>
       </Panel>
     </>}
-    {admin && tab === "access" && <Grants state={state} actor={actor} changed={changed} confirm={confirm} />}
-    {admin && tab === "roles" && <RoleRules state={state} actor={actor} changed={changed} />}
   </>;
 }
 export function Clients({ state, actor, changed }) {
   const [editor, setEditor] = useState(null);
   const close = () => setEditor(null);
   return <>
-    <Heading title="Clients" description="Manage client names and see how many projects belong to each client."><button className="primary" onClick={() => setEditor({})}>Add client</button></Heading>
-    <Panel><Table columns={["Client", "Code", "Projects", "Status", "Action"]} rows={state.clientDetails.map(client => [
+    <Heading title="Customers" description="Manage client records and their active status."><button className="primary" onClick={() => setEditor({})}>Add client</button></Heading>
+    <Table columns={["Customer", "Code", "Projects", "Status", "Action"]} rows={state.clientDetails.map(client => [
       client.id, client.name, client.code, state.projects.filter(project => project.customer === client.name).length, <Badge>{client.active ? "Active" : "Inactive"}</Badge>,
-      <button onClick={() => setEditor(client)}>Edit {client.name}</button>,
-    ])} /></Panel>
+      <button aria-label={`Edit ${client.name}`} onClick={() => setEditor(client)}>Edit</button>,
+    ])} />
     {editor && <Dialog title={editor.name ? "Edit client" : "Add client"} onClose={close}>
       <ActionForm submit={editor.name ? "Save client" : "Add client"} cancel={close} onSave={(values, data) => {
         TMS.saveClient(state, actor, { ...values, active: data.has("active") }, editor.name ?? null);
@@ -101,9 +105,9 @@ export function Projects({ state, actor, changed, openTeam, openQASettings }) {
     </Dialog>}
   </>;
 }
-function Grants({ state, actor, changed, confirm }) {
+export function Grants({ state, actor, changed, confirm }) {
   const [projectId, setProject] = useState(state.projects[0]?.id);
-  return <><Panel title="Access by project">
+  return <><Heading title="Access" description="Review project membership and customer or project read grants." /><Panel title="Access by project">
     <label className="select-control">Project<ProjectSelect projects={state.projects} value={projectId} onChange={event => setProject(event.target.value)} /></label>
     <Table columns={["Staff", "Effective access", "Membership"]} rows={Object.keys(TMS.people).map(id => {
       const role = TMS.roleFor(state, id, projectId);
@@ -129,13 +133,17 @@ function Grants({ state, actor, changed, confirm }) {
     ])} empty="There are no extra read grants." />
   </Panel></>;
 }
-function RoleRules({ state, actor, changed }) {
+export function RoleRules({ state, actor, changed }) {
+  const [adding, setAdding] = useState(false);
   const actions = ["create", "edit", "delete", "needs testing"];
-  return <><Panel title="Add a project role"><ActionForm submit="Add role" onSave={(values, data) => {
-    TMS.addCustomRole(state, actor, values.role, data.getAll("position")); changed("Role added. Set its task permissions below.");
+  return <><Heading title="Roles" description="Review position rules and configure project role permissions.">
+    <button className="primary" onClick={() => setAdding(true)}>Add role</button>
+  </Heading>
+    {adding && <Dialog title="Add a project role" onClose={() => setAdding(false)}><ActionForm submit="Add role" cancel={() => setAdding(false)} onSave={(values, data) => {
+    TMS.addCustomRole(state, actor, values.role, data.getAll("position")); setAdding(false); changed("Role added. Set its task permissions below.");
   }}><label>Role name<input name="role" required maxLength={40} /></label>
     <fieldset><legend>Eligible staff positions</legend>{Object.keys(TMS.positionRoles).filter(position => position !== "Admin").map(position => <label key={position} className="check"><input type="checkbox" name="position" value={position} /> {position}</label>)}</fieldset>
-  </ActionForm></Panel>
+  </ActionForm></Dialog>}
     <Panel title="Position rules"><Table columns={["Position", "Default role", "Allowed roles"]} rows={Object.entries(TMS.positionRoles).map(([position, roles]) => [position, position, roles[0],
       [...roles, ...Object.keys(state.customRoles).filter(role => state.customRoles[role].includes(position))].join(", ")])} /></Panel>
     <Panel title="Task permissions"><ActionForm submit="Save permissions" onSave={(_, data) => {
@@ -148,7 +156,7 @@ function RoleRules({ state, actor, changed }) {
 export function Staff({ state, actor, changed }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null);
-  return <><Heading title="Access Control" description="Create Penril staff accounts and manage their demo sign-in access."><button className="primary" onClick={() => setAdding(true)}>+ Add User</button></Heading>
+  return <><Heading title="Penril Staff" description="Manage staff accounts and their sign-in status."><button className="primary" onClick={() => setAdding(true)}>Add User</button></Heading>
     <Table columns={["Name", "Email", "Position", "Status", "Access"]} rows={Object.keys(TMS.people).map(id => {
       const active = TMS.activeStaff(state, id);
       return [id, nameOf(id), TMS.staffEmail(id), TMS.people[id].position, <Badge tone={active ? "green" : ""}>{active ? "Active" : "Inactive"}</Badge>,
@@ -168,9 +176,9 @@ export function Staff({ state, actor, changed }) {
     }}><label>Display name<input name="name" defaultValue={nameOf(editing)} maxLength={80} required autoFocus /></label></ActionForm></Dialog>}
   </>;
 }
-export function Configuration({ state, actor, changed, initialProject }) {
+export function Configuration({ state, actor, changed, initialProject, back }) {
   const [projectId, setProject] = useState(initialProject || state.projects[0]?.id);
-  return <><Heading title="QA settings" description="Set the closure rule and QA routing per project." />
+  return <><button className="link back-link" onClick={back}>Back to projects</button><Heading title="QA settings" description="Set the closure rule and QA routing per project." />
     <Panel title="QA closure and routing"><label className="select-control">Project<ProjectSelect projects={state.projects} value={projectId} onChange={event => setProject(event.target.value)} /></label>
     <ActionForm key={projectId} submit="Save QA settings" onSave={(values, data) => {
       TMS.requireAccess(state, actor, "configure", "", "QA settings");
@@ -182,16 +190,17 @@ export function Configuration({ state, actor, changed, initialProject }) {
     </ActionForm></Panel>
   </>;
 }
-export function NotificationConfig({ state, actor, changed, confirm }) {
-  const [tab, setTab] = useState("rules");
+export function NotificationConfig({ state, actor, changed, confirm, tab, tabs, onTabChange }) {
   const [event, setEvent] = useState("assignment");
   const [editor, setEditor] = useState(null);
   const rule = state.rules[event];
   const labels = { assignment: "Task assignment", update: "Task update", due: "Due date" };
   const close = () => setEditor(null);
-  return <><Heading title="Notification settings" description="Manage event rules, reusable message templates, and delivery history." />
-    <Tabs active={tab} onChange={setTab} label="Notification sections" choices={[["rules", "Rules"], ["templates", "Templates"], ["delivery", "Delivery log"]]} />
-    {tab === "rules" && <Panel title="Notification rules">
+  return <><Tabs active={tab} onChange={onTabChange} label="Notification sections" choices={tabs} />
+    <Heading title={tabs.find(([id]) => id === tab)[1]} description={{ rules: "Choose who gets notified, when, and how.", templates: "Manage reusable notification messages.", delivery: "Review queued messages. Email and push delivery are simulated." }[tab]}>
+      {tab === "templates" && <button className="primary" onClick={() => setEditor({})}>Add template</button>}
+    </Heading>
+    {tab === "rules" && <Panel className="settings-form">
       <label className="select-control">Event<Select values={Object.entries(labels)} value={event} onChange={change => setEvent(change.target.value)} /></label>
       <ActionForm key={event} submit="Save notification rule" onSave={(values, data) => {
         TMS.saveNotificationRule(state, actor, event, { ...values, email: data.has("email"), push: data.has("push"), digest: data.has("digest") });
@@ -205,18 +214,16 @@ export function NotificationConfig({ state, actor, changed, confirm }) {
         {event === "due" && <label>Warning days<input type="number" name="threshold" min={0} max={30} defaultValue={rule.threshold} required /></label>}
       </ActionForm>
     </Panel>}
-    {tab === "templates" && <Panel title="Notification templates"><button className="primary" onClick={() => setEditor({})}>Add template</button>
+    {tab === "templates" &&
       <Table columns={["Template", "Message", "Actions"]} rows={state.notificationTemplates.map(template => [template.id, template.name, template.wording,
         <div className="project-admin-actions"><button onClick={() => setEditor(template)}>Edit</button>
           <button className="danger" onClick={() => confirm(`Delete ${template.name}?`, "A template assigned to a notification rule cannot be deleted.", () => {
             TMS.removeNotificationTemplate(state, actor, template.id); changed("Template deleted.");
-          })}>Delete</button></div>])} />
-    </Panel>}
-    {tab === "delivery" && <Panel title="Delivery log"><p>Events are queued locally. Email and push delivery are simulated in this prototype.</p>
+          })}>Delete</button></div>])} />}
+    {tab === "delivery" &&
       <Table columns={["Date", "Event", "Recipient", "Channels", "Task", "Delivery status"]} rows={state.outbox.map(item => [
         item.id, item.date, labels[item.type] || item.type, nameOf(item.recipient), item.channels.join(", "), item.task, <Badge>Queued · {item.mode}</Badge>,
-      ])} />
-    </Panel>}
+      ])} />}
     {editor && <Dialog title={editor.id ? "Edit template" : "Add template"} onClose={close}>
       <ActionForm submit="Save template" cancel={close} onSave={values => {
         TMS.saveNotificationTemplate(state, actor, values, editor.id ?? null); close(); changed("Template saved.");
@@ -236,7 +243,7 @@ export function Audit({ state }) {
     return (!type || entry.action === type) && (!start || day >= start) && (!end || day <= end) &&
       [nameOf(entry.actor), entry.action, entry.target, entry.detail, entry.result].join(" ").toLowerCase().includes(query.trim().toLowerCase());
   }).slice(0, 100);
-  return <><Heading title="Audit trail" description="Search the latest 100 matching events. Dates and times use Malaysia time." />
+  return <><Heading title="Audit Trail" description="Search the latest 100 matching events. Dates and times use Malaysia time." />
     <Panel><div className="form-grid audit-filters">
       <label>Search<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <label>Activity type<Select values={[["", "All activity"], ...new Set(state.audit.map(entry => entry.action))]} value={type} onChange={event => setType(event.target.value)} /></label>

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import TMS from "../model.js";
+import sampleTestCases from "../sample-test-cases.csv?raw";
 import { ActionForm, Badge, Heading, Panel, ProjectSelect, Select, Status, Table, Tabs, nameOf } from "./ui.jsx";
 
 export function QAQueue({ state, actor, projects, selected, onSelect, changed, openTask }) {
@@ -10,7 +11,7 @@ export function QAQueue({ state, actor, projects, selected, onSelect, changed, o
   if (task) return <QAWork key={task.id} state={state} actor={actor} task={task} changed={changed}
     openTask={openTask} goBack={() => { setProjectId(task.project); onSelect(null); }} />;
   const tasks = state.tasks.filter(t => t.parent && t.project === project?.id && (!status || t.outcome === status));
-  return <><Heading title="QA Queue" description="Choose a project and open a task to claim work, test it, or review the outcome." />
+  return <><Heading title="Testing Queue" description="Open a task to test it or review its outcome." />
     {project && <Panel><div className="form-grid audit-filters">
       <label className="select-control">Project<ProjectSelect projects={projects} value={project.id} onChange={event => setProjectId(event.target.value)} /></label>
       <label className="select-control">Testing status<Select values={[["", "All results"], ["Pending", "Open testing"], ["Pass", "Verified"], ["Fail", "Failed"]]} value={status} onChange={event => setStatus(event.target.value)} /></label>
@@ -40,7 +41,7 @@ function QAWork({ state, actor, task, changed, goBack, openTask }) {
   const pageCount = Math.max(1, Math.ceil(cases.length / 12));
   const pageIndex = Math.min(page, pageCount - 1);
   return <>
-    <button className="link back-link" onClick={goBack}>Back to QA Queue</button>
+    <button className="link back-link" onClick={goBack}>Back to Testing Queue</button>
     <div className="project-label">{project.customer} / {project.name} · {task.id}</div>
     <Heading title={parent.title} description={writable ? "Review the cases, then record the overall outcome." : "Review the case results and overall report."}>
       <Status value={task.outcome} />
@@ -59,7 +60,7 @@ function QAWork({ state, actor, task, changed, goBack, openTask }) {
           setUploadVersion(v => v + 1); setPage(0); setFilter("All"); changed(`${count} test cases imported.`);
         }}>
           <label>CSV file<input type="file" name="testCases" accept=".csv,text/csv" required /></label>
-          <a download="sample-test-cases.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent("title,steps,expected_result\nValidate required field,Submit a blank form,A validation message appears\n")}>Download CSV template</a>
+          <a download="sample-test-cases.csv" href={"data:text/csv;charset=utf-8," + encodeURIComponent(sampleTestCases)}>Download example CSV</a>
         </ActionForm>
       </details>}
       {summary.total > 0 && <div className="toolbar"><label className="select-control">Filter cases<Select values={["All", "Pending", "Pass", "Fail"]} value={filter} onChange={event => { setFilter(event.target.value); setPage(0); }} /></label>

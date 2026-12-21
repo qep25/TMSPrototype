@@ -8,6 +8,7 @@ const result = await build({
   bundle: true,
   minify: true,
   format: "iife",
+  loader: { ".csv": "text" },
   define: { "process.env.NODE_ENV": '"production"' },
 });
 const inline = (ext, tag) => result.outputFiles.find(file => file.path.endsWith(ext)).text.replace(new RegExp("</" + tag, "gi"), "<\\/" + tag);
