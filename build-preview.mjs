@@ -9,7 +9,7 @@ const result = await build({
   minify: true,
   format: "iife",
   loader: { ".csv": "text" },
-  define: { "process.env.NODE_ENV": '"production"' },
+  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.DEV": "false", "import.meta.env.MODE": '"production"' },
 });
 const inline = (ext, tag) => result.outputFiles.find(file => file.path.endsWith(ext)).text.replace(new RegExp("</" + tag, "gi"), "<\\/" + tag);
 await writeFile("dist/tms-preview.html", `<!doctype html>
