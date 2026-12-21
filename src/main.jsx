@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import TMS from "../model.js";
 import { Access, Audit, Clients, Configuration, Grants, NotificationConfig, Projects, RoleRules, Staff } from "./admin.jsx";
 import { Portal } from "./portal.jsx";
+import { projectApiEnabled, useProjectCatalog } from "./projects-api.js";
 import { QAQueue } from "./qa.jsx";
 import { Board, TaskEditor, TaskView } from "./tasks.jsx";
 import { ActionForm, Avatar, Badge, Dialog, Heading, Panel, Select, Table, Tabs, availableStaff, formatTime, nameOf, userLabel } from "./ui.jsx";
@@ -66,8 +67,10 @@ function App() {
   const [, refresh] = useReducer(value => value + 1, 0);
   const admin = actor && TMS.can(state, actor, "configure");
   const canTeams = actor && TMS.can(state, actor, "access teams");
-  const projects = state.projects.filter(p => actor && TMS.can(state, actor, "view", p.id));
-  const qaProjects = projects.filter(p => TMS.can(state, actor, "view QA queue", p.id));
+  const demoProjects = state.projects.filter(p => actor && TMS.can(state, actor, "view", p.id));
+  const catalog = useProjectCatalog(actor, demoProjects);
+  const { projects } = catalog;
+  const qaProjects = demoProjects.filter(p => TMS.can(state, actor, "view QA queue", p.id));
   const project = projects.find(p => p.id === projectId);
   const hasPortal = admin || (actor && state.portal.tickets.some(link => {
     const task = state.tasks.find(t => t.id === link.task);
@@ -112,7 +115,15 @@ function App() {
     });
   }
   function openProject(id) {
-    guarded(() => { TMS.requireAccess(state, actor, "view", id); setProject(id); go("board"); });
+    if (projectApiEnabled) {
+      if (!catalog.loading && !catalog.error && !projects.some(item => item.id === id)) {
+        setMessage("This project is outside your API project list.");
+        return;
+      }
+      setProject(id); go("board");
+    } else {
+      guarded(() => { TMS.requireAccess(state, actor, "view", id); setProject(id); go("board"); });
+    }
   }
   const close = () => setModal(null);
   const confirm = (title, text, action) => setModal({ type: "confirm", title, text, action });
@@ -142,16 +153,16 @@ function App() {
   const taskProject = task && state.projects.find(p => p.id === task.project);
   const taskListRoute = page === "task" ? route.back : route;
   const views = {
-    home: () => admin ? <AdminOverview projects={projects} go={go} openProject={openProject} /> :
-      <Overview actor={actor} isPM={canTeams} qa={qaProjects.length} hasPortal={hasPortal} projects={projects} go={go} openProject={openProject} />,
-    browse: () => <ProjectBrowser projects={projects} actor={actor} openProject={openProject} openTeam={id => go("access", id)} />,
-    board: () => <Board key={taskListRoute?.id === "mine" ? "mine" : "tasks"} state={state} actor={actor} projects={projects} project={project}
+    home: () => admin ? <AdminOverview projects={demoProjects} go={go} openProject={openProject} /> :
+      <Overview actor={actor} isPM={canTeams} qa={qaProjects.length} hasPortal={hasPortal} projects={demoProjects} go={go} openProject={openProject} />,
+    browse: () => <ProjectCatalogStatus title="Projects" catalog={catalog}><ProjectBrowser projects={projects} actor={actor} openProject={openProject} openTeam={id => go("access", id)} /></ProjectCatalogStatus>,
+    board: () => <ProjectCatalogStatus title="Tasks" catalog={catalog}><Board key={taskListRoute?.id === "mine" ? "mine" : "tasks"} state={state} actor={actor} projects={projects} project={project}
       onProjectChange={setProject} initialMine={taskListRoute?.id === "mine"} openTask={openTask}
       onNew={target => {
         if (target) guarded(() => { TMS.requireAccess(state, actor, "create", target.id); setModal({ type: "editor", project: target }); });
         else setModal({ type: "choose-project" });
       }}
-      onDenied={() => guarded(() => TMS.requireAccess(state, actor, "view", state.projects.find(p => !TMS.can(state, actor, "view", p.id))?.id || "DEMO-RESTRICTED"))} />,
+      onDenied={() => guarded(() => TMS.requireAccess(state, actor, "view", state.projects.find(p => !TMS.can(state, actor, "view", p.id))?.id || "DEMO-RESTRICTED"))} /></ProjectCatalogStatus>,
     qa: () => <QAQueue state={state} actor={actor} projects={qaProjects} selected={route.id} onSelect={id => go("qa", id)} changed={changed} openTask={openTask} />,
     portal: () => <Portal state={state} actor={actor} ticketId={route.id} selectTicket={id => setRoute({ page: "portal", id })} changed={changed} openTask={openTask} />,
     access: () => <Access key={route.id || "all"} state={state} actor={actor} changed={changed} confirm={confirm} initialProject={route.id} />,
@@ -221,13 +232,25 @@ function App() {
       <ActionForm submit="Continue" cancel={close} onSave={({ target }) => {
         TMS.requireAccess(state, actor, "create", target);
         setModal({ type: "editor", project: projects.find(item => item.id === target) });
-      }}><label>Project<Select name="target" required values={[["", "Select a project"], ...projects.filter(item => TMS.can(state, actor, "create", item.id))
+      }}><label>Project<Select name="target" required values={[["", "Select a project"], ...projects.filter(item => item.active !== false && TMS.can(state, actor, "create", item.id))
         .map(item => [item.id, `${item.customer} · ${item.name}`])]} /></label></ActionForm>
     </Dialog>}
     {modal?.type === "editor" && <TaskEditor state={state} actor={actor} project={modal.project} task={modal.task} close={close} changed={(text, id) => { close(); changed(text); openTask(id); }} />}
     {modal?.type === "denied" && <Dialog title="403 · Access denied" onClose={close}><p>{modal.message}</p><p>The denied request was recorded in the audit trail.</p><button onClick={close}>Dismiss</button></Dialog>}
     {modal?.type === "confirm" && <Dialog title={modal.title} onClose={close}><ActionForm submit="Confirm" cancel={close} onSave={() => { modal.action(); close(); }}><p>{modal.text}</p></ActionForm></Dialog>}
   </div>;
+}
+
+function ProjectCatalogStatus({ title, catalog, children }) {
+  if (!catalog.loading && !catalog.error) return children;
+  return <><Heading title={title} />
+    <Panel>
+      {catalog.loading ? <p role="status">Loading projects…</p> : <>
+        <p role="alert">{catalog.error}</p>
+        <button onClick={catalog.retry}>Retry</button>
+      </>}
+    </Panel>
+  </>;
 }
 
 function projectCounts(tasks) {
@@ -273,7 +296,7 @@ function ProjectBrowser({ projects, actor, openProject, openTeam }) {
     <div className="overview-actions project-cards">{visible.map(project => {
       const active = state.tasks.filter(task => task.project === project.id && !task.parent && task.status !== "Done");
       const members = Object.keys(TMS.people).filter(id => TMS.scoped(state, id, project.id));
-      return <Panel key={project.id}><div className="project-card-heading"><p>{project.customer} · {project.id}</p>
+      return <Panel key={project.id}><div className="project-card-heading"><p>{project.customer} · {project.code || project.id}</p>
         <h2>{project.name}</h2>{!TMS.projectActive(state, project) && <Badge>Inactive</Badge>}</div>
         <dl className="project-numbers"><div><dt>Open</dt><dd>{active.length}</dd></div>
           <div><dt>My tasks</dt><dd>{active.filter(task => task.assignee === actor).length}</dd></div>
