@@ -14,7 +14,7 @@ final class MockTasks {
     );
     private static final List<String> PRIORITIES = List.of("Low", "Medium", "High", "Critical");
     private static final List<Task> TASKS = List.of(
-        task("TMS-101", "TMS", "Design mobile notification inbox", "To do", "Medium", "danial", 5),
+        task("TMS-101", "TMS", "Design mobile notification inbox test", "To do", "Medium", "danial", 5),
         task("TMS-102", "TMS", "Define project scope permissions", "To do", "High", "aina", 2),
         task("TMS-103", "TMS", "Build task board filters", "In progress", "High", "danial", 1),
         task("TMS-104", "TMS", "Review admin console layout", "In progress", "Medium", "danial", -1),
