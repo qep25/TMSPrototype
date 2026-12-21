@@ -1,0 +1,6 @@
+net\penril\tms\mock\MockTasks$Page.class
+net\penril\tms\mock\MockApiApplication.class
+net\penril\tms\mock\MockTasks.class
+net\penril\tms\mock\ProjectsController.class
+net\penril\tms\mock\ProjectsController$Project.class
+net\penril\tms\mock\MockTasks$Task.class
