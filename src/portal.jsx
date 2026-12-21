@@ -94,7 +94,7 @@ function ServiceRequests({ state, actor, changed, openTask }) {
           <label>Project<ProjectSelect name="project" value={project} projects={state.projects} onChange={event => setProject(event.target.value)} /></label>
           <label>Task title<input name="title" maxLength={120} required /></label>
           <label>Description<textarea name="description" rows={2} /></label>
-          <label>Assignee<AssigneeSelect key={project} name="assignee" state={state} project={project} defaultValue={TMS.defaultAssignee(state, project)} /></label>
+          <label>Assignee<AssigneeSelect key={project} name="assignee" state={state} project={project} required /></label>
           <label>Due date<input type="date" name="due" defaultValue={state.date} required /></label>
           <label className="check"><input type="checkbox" name="testing" /> Needs testing</label>
         </ActionForm>

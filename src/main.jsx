@@ -1,11 +1,11 @@
 import React, { useReducer, useState } from "react";
 import { createRoot } from "react-dom/client";
 import TMS from "../model.js";
-import { Access, Audit, Clients, Configuration, NotificationConfig, Projects, Staff } from "./admin.jsx";
+import { Access, Audit, Configuration, Staff } from "./admin.jsx";
 import { Portal } from "./portal.jsx";
 import { QAQueue } from "./qa.jsx";
 import { Assignments, Board, TaskEditor, TaskView } from "./tasks.jsx";
-import { ActionForm, Avatar, Badge, Dialog, Heading, Panel, ProjectSelect, Select, Table, availableStaff, formatTime, nameOf, userLabel } from "./ui.jsx";
+import { ActionForm, Avatar, Badge, Dialog, Heading, Panel, ProjectSelect, Select, Table, availableStaff, nameOf, userLabel } from "./ui.jsx";
 import "../styles.css";
 import "./react.css";
 
@@ -109,14 +109,13 @@ function App() {
 
   if (!actor) return <Login signIn={chooseUser} />;
   const pages = [
-    ["home", "Overview", "⌂"], ["browse", "Browse projects", "▧"], ["board", "Project board", "▦"], ["assignments", "My assignments", "✓"],
+    ["home", "Overview", "⌂"], ["board", "Project board", "▦"], ["assignments", "My assignments", "✓"],
     ...(qaProjects.length ? [["qa", "QA Queue", "◇"]] : []), ...(hasPortal ? [["portal", "Support Portal", "◫"]] : []),
     ["inbox", "Notifications", "♧"], ["review", "Review guide", "☷"]
   ];
   const adminPages = [
-    ...(admin ? [["clients", "Clients", "◈"], ["projects", "Manage projects", "▧"]] : []),
-    ...(canTeams ? [["access", "Project teams", "♙"]] : []),
-    ...(admin ? [["staff", "Staff access", "◉"], ["notification-settings", "Notification settings", "♧"], ["settings", "QA settings", "⚙"], ["audit", "Audit trail", "▤"]] : [])
+    ...(canTeams ? [["access", "Roles & access", "♙"]] : []),
+    ...(admin ? [["staff", "Access Control", "◉"], ["settings", "Configuration", "⚙"], ["audit", "Audit trail", "▤"]] : [])
   ];
   const notices = state.outbox.filter(n => {
     if (n.recipient !== actor) return false;
@@ -130,21 +129,16 @@ function App() {
   const taskProject = task && state.projects.find(p => p.id === task.project);
   const resetBoardProject = id => { setProject(id); go("board"); };
   const views = {
-    home: () => admin ? <AdminOverview projects={projects} go={go} openProject={openProject} /> :
-      <Overview actor={actor} isPM={canTeams} qa={qaProjects.length} hasPortal={hasPortal} projects={projects} go={go} openProject={openProject} />,
-    browse: () => <ProjectBrowser projects={projects} actor={actor} openProject={openProject} openTeam={id => go("access", id)} />,
+    home: () => <Overview actor={actor} admin={admin} isPM={canTeams} qa={qaProjects.length} hasPortal={hasPortal} projects={projects} go={go} openProject={openProject} />,
     board: () => <Board key={project?.id} state={state} actor={actor} project={project} openTask={openTask}
       onNew={() => guarded(() => { TMS.requireAccess(state, actor, "create", project.id); setModal({ type: "editor", project }); })}
       onDenied={() => guarded(() => TMS.requireAccess(state, actor, "view", state.projects.find(p => !TMS.can(state, actor, "view", p.id))?.id || "DEMO-RESTRICTED"))} />,
     assignments: () => <Assignments state={state} actor={actor} projects={projects} openTask={openTask} openProject={openProject} />,
     qa: () => <QAQueue state={state} actor={actor} projects={qaProjects} selected={route.id} onSelect={id => go("qa", id)} changed={changed} openTask={openTask} />,
     portal: () => <Portal state={state} actor={actor} ticketId={route.id} selectTicket={id => setRoute({ page: "portal", id })} changed={changed} openTask={openTask} />,
-    access: () => <Access key={route.id || "all"} state={state} actor={actor} changed={changed} confirm={confirm} initialProject={route.id} />,
-    clients: () => <Clients state={state} actor={actor} changed={changed} />,
-    projects: () => <Projects state={state} actor={actor} changed={changed} openTeam={id => go("access", id)} openQASettings={id => go("settings", id)} />,
+    access: () => <Access state={state} actor={actor} changed={changed} confirm={confirm} />,
     staff: () => <Staff state={state} actor={actor} changed={changed} />,
-    settings: () => <Configuration key={route.id || "all"} state={state} actor={actor} changed={changed} initialProject={route.id} />,
-    "notification-settings": () => <NotificationConfig state={state} actor={actor} changed={changed} confirm={confirm} />,
+    settings: () => <Configuration state={state} actor={actor} changed={changed} />,
     audit: () => <Audit state={state} />,
     inbox: () => <Notifications notices={notices} openTask={openTask} changed={changed} />,
     review: () => <ReviewGuide />,
@@ -187,45 +181,13 @@ function App() {
   </div>;
 }
 
-function projectCounts(tasks) {
-  const open = tasks.filter(task => task.status !== "Done");
-  return [tasks.length, open.length, open.filter(task => task.status === "In QA" || TMS.childOf(state, task)?.outcome === "Pending").length,
-    open.filter(task => task.due && task.due < state.date).length];
-}
-function AdminOverview({ projects, go, openProject }) {
-  const tasks = state.tasks.filter(task => !task.parent);
-  const counts = projectCounts(tasks);
-  const labels = ["Total tasks", "Open tasks", "Under QA", "Overdue"];
-  return <><Heading title="Super Admin overview" description="Check workload and overdue tasks across projects." />
-    <div className="metrics">{labels.map((label, index) => <div className="metric" key={label}><div><span>{label}</span><strong>{counts[index]}</strong></div></div>)}</div>
-    <Panel title="Quick actions"><div className="project-admin-actions">
-      {[["clients", "Manage clients"], ["projects", "Manage projects"], ["staff", "Manage staff"], ["access", "Manage teams"], ["notification-settings", "Notification settings"]].map(([page, label]) =>
-        <button key={page} onClick={() => go(page)}>{label}</button>)}
-    </div></Panel>
-    <Panel title="Workload by project"><Table columns={["Project", ...labels]} rows={projects.map(project => [project.id,
-      <button className="link" onClick={() => openProject(project.id)}>{project.name}</button>, ...projectCounts(tasks.filter(task => task.project === project.id))])} /></Panel>
-    <Panel title="Recent activity"><Table columns={["Time", "Actor", "Action", "Target"]} rows={state.audit.slice(0, 5).map((entry, i) =>
-      [i, formatTime(entry.at), nameOf(entry.actor), entry.action, entry.target])} />
-      <button onClick={() => go("audit")}>Open audit trail</button></Panel>
-  </>;
-}
-function ProjectBrowser({ projects, actor, openProject, openTeam }) {
-  return <><Heading title="Browse projects" description="Open a project’s tasks or manage its team." />
-    <div className="overview-actions">{projects.map(project => {
-      const active = state.tasks.filter(task => task.project === project.id && !task.parent && task.status !== "Done");
-      const members = Object.keys(TMS.people).filter(id => TMS.scoped(state, id, project.id));
-      return <Panel key={project.id} title={project.name}><p>{project.customer} · {project.id}</p>
-        <p>{active.length} open · {active.filter(task => task.assignee === actor).length} assigned to you · {members.length} team members</p>
-        {!TMS.projectActive(state, project) && <Badge>Inactive</Badge>}
-        <div className="project-admin-actions"><button className="primary" onClick={() => openProject(project.id)}>View tasks</button>
-          {TMS.can(state, actor, "manage team", project.id) && <button onClick={() => openTeam(project.id)}>View team</button>}</div>
-      </Panel>;
-    })}</div>
-  </>;
-}
-function Overview({ actor, isPM, qa, hasPortal, projects, go, openProject }) {
+function Overview({ actor, admin, isPM, qa, hasPortal, projects, go, openProject }) {
   const position = TMS.people[actor].position;
-  const priorities = qa && ["QA", "Senior QA"].includes(position) ? [
+  const priorities = admin ? [
+    ["access", "Set up a project team", "Add staff, assign project roles, or review access grants."],
+    ["staff", "Manage staff sign-in", "Add or activate existing Penril staff accounts."],
+    ["portal", "Review service requests", "Try ticket linking, QA closure checks, or retries."]
+  ] : qa && ["QA", "Senior QA"].includes(position) ? [
     ["qa", "Open QA Queue", "Claim unassigned work, test each case, or submit an outcome."],
     ["assignments", "Review my assignments", "Find your work across clients and projects."]
   ] : [
@@ -238,7 +200,7 @@ function Overview({ actor, isPM, qa, hasPortal, projects, go, openProject }) {
     <div className="overview-actions">{priorities.map(([page, title, explanation]) => <Panel key={page} title={title}><p>{explanation}</p><button className="primary" onClick={() => go(page)}>{title}</button></Panel>)}</div>
     <Panel title="Projects you can view">
       <Table columns={["Client", "Project", "Access"]} rows={projects.map(p => [p.id, p.customer, <button className="link" onClick={() => openProject(p.id)}>{p.name}</button>,
-        <Badge>{TMS.roleFor(state, actor, p.id) || "Read only"}</Badge>])} empty="Ask a project manager for membership or an Admin for access." />
+        <Badge>{admin ? "Admin" : TMS.roleFor(state, actor, p.id) || "Read only"}</Badge>])} empty="Ask a project manager for membership or an Admin for access." />
     </Panel>
   </>;
 }
@@ -255,11 +217,11 @@ function Notifications({ notices, openTask, changed }) {
 function ReviewGuide() {
   return <><Heading title="Prototype review guide" description="Use the demo user menu to try each workflow. Record where the next action is unclear or requires extra navigation." />
     <Table columns={["Try as", "Scenario", "Expected result"]} rows={[
-      ["pm", "Ali · Project Manager", "Open Project teams, choose a managed project and add an existing person.", "Only managed teams are editable."],
+      ["pm", "Ali · Project Manager", "Open Roles & access, choose a managed project and add an existing person.", "Only managed teams are editable."],
       ["engineer", "Abu · Assigned engineer", "Open DEMO-7820 in Support Portal and post a customer update. Open the linked task and save an internal note.", "The customer update appears in both views. The internal note stays in TMS."],
       ["qa", "Hong · QA", "Open the Task Management Rollout QA queue. Import cases, mark results, and record an outcome.", "A failed outcome reopens the parent and notifies its assignee."],
       ["viewer", "Keevan · Viewer", "Open the project board and try 403 preview.", "Read access does not show task mutation controls. A denied request is audited."],
-      ["admin", "Raju · Super Admin", "Open the overview. Add a client and project, set a default assignee, then link a message template to a notification rule.", "The project appears in the overview. The linked template supplies notification wording."]
+      ["admin", "Raju · Admin", "Find staff setup, role permissions, notifications, and Portal service requests.", "Each group has a separate workspace or tab."]
     ]} />
   </>;
 }

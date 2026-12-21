@@ -4,23 +4,19 @@ import { ActionForm, Badge, Heading, Panel, ProjectSelect, Select, Status, Table
 
 export function QAQueue({ state, actor, projects, selected, onSelect, changed, openTask }) {
   const [projectId, setProjectId] = useState(projects[0]?.id || "");
-  const [status, setStatus] = useState("");
   const project = projects.find(item => item.id === projectId) || projects[0];
   const task = state.tasks.find(t => t.id === selected && t.parent && TMS.can(state, actor, "view QA queue", t.project));
   if (task) return <QAWork key={task.id} state={state} actor={actor} task={task} changed={changed}
     openTask={openTask} goBack={() => { setProjectId(task.project); onSelect(null); }} />;
-  const tasks = state.tasks.filter(t => t.parent && t.project === project?.id && (!status || t.outcome === status));
+  const tasks = state.tasks.filter(t => t.parent && t.project === project?.id);
   return <><Heading title="QA Queue" description="Choose a project and open a task to claim work, test it, or review the outcome." />
-    {project && <Panel><div className="form-grid audit-filters">
-      <label className="select-control">Project<ProjectSelect projects={projects} value={project.id} onChange={event => setProjectId(event.target.value)} /></label>
-      <label className="select-control">Testing status<Select values={[["", "All results"], ["Pending", "Open testing"], ["Pass", "Verified"], ["Fail", "Failed"]]} value={status} onChange={event => setStatus(event.target.value)} /></label>
-    </div>
+    {project && <Panel><label className="select-control">Project<ProjectSelect projects={projects} value={project.id} onChange={event => setProjectId(event.target.value)} /></label>
       <Table columns={["Task", "QA assignee", "Outcome", "Test cases"]} rows={tasks.map(item => {
         const parent = state.tasks.find(t => t.id === item.parent);
         return [item.id, <button className="link" onClick={() => onSelect(item.id)}>{item.parent} · {parent?.title}</button>,
           item.assignee && TMS.can(state, item.assignee, "qa", item.project) ? nameOf(item.assignee) : "Unassigned",
           <Status value={item.outcome} />, TMS.testCaseSummary(item).total];
-      })} empty="No testing work matches this filter." />
+      })} empty="No tasks need testing in this project yet." />
     </Panel>}
   </>;
 }

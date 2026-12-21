@@ -10,13 +10,12 @@ export function Board({ state, actor, project, openTask, onNew, onDenied }) {
   if (!project) return <Heading title="Project board" description="Ask your project manager for access to a project." />;
   const tasks = state.tasks.filter(t => t.project === project.id && !t.parent);
   const query = search.trim().toLowerCase();
-  const filtered = tasks.filter(t => (!onlyMine || t.assignee === actor) && `${t.id} ${t.title} ${nameOf(t.assignee)}`.toLowerCase().includes(query))
-    .sort((a, b) => TMS.priorities.indexOf(b.priority) - TMS.priorities.indexOf(a.priority) || a.due.localeCompare(b.due));
+  const filtered = tasks.filter(t => (!onlyMine || t.assignee === actor) && `${t.id} ${t.title} ${nameOf(t.assignee)}`.toLowerCase().includes(query));
   const canCreate = TMS.can(state, actor, "create", project.id);
   const currentRole = TMS.can(state, actor, "configure") ? "Admin" : TMS.roleFor(state, actor, project.id) || "Read only";
   return <>
     <div className="project-label">{project.customer} <span aria-hidden="true">/</span> {project.id} <Badge>{currentRole}</Badge></div>
-    <Heading title={project.name} description={TMS.projectActive(state, project) ? "Track, assign and verify work for this project." : "Inactive project · Tasks are available for review."}>
+    <Heading title={project.name} description="Track, assign and verify work for this project.">
       {canCreate && <button className="primary" onClick={onNew}>New task</button>}
     </Heading>
     <div className="metrics">{[["All tasks", tasks.length], ...["In progress", "In QA", "Done"].map(status => [status, tasks.filter(t => t.status === status).length])].map(([label, value]) =>
@@ -46,9 +45,9 @@ export function Board({ state, actor, project, openTask, onNew, onDenied }) {
   </>;
 }
 function TaskTable({ tasks, openTask, projectName }) {
-  return <Table columns={["Task", ...(projectName ? ["Project"] : []), "Priority", "Assignee", "Status", "Due"]} rows={tasks.map(task => [
+  return <Table columns={["Task", ...(projectName ? ["Project"] : []), "Assignee", "Status", "Due"]} rows={tasks.map(task => [
     task.id, <button className="link" onClick={() => openTask(task.id)}>{task.id} · {task.title}</button>,
-    ...(projectName ? [projectName(task.project)] : []), task.priority, nameOf(task.assignee), <Status value={task.status} />, formatDate(task.due)
+    ...(projectName ? [projectName(task.project)] : []), nameOf(task.assignee), <Status value={task.status} />, formatDate(task.due)
   ])} empty="No matching tasks." />;
 }
 export function Assignments({ state, actor, projects, openTask, openProject }) {
@@ -72,7 +71,7 @@ export function TaskEditor({ state, actor, project, task, changed, close }) {
       <label>Title<input name="title" defaultValue={task?.title} maxLength={120} required autoFocus /></label>
       <label>Description<textarea name="description" rows={3} defaultValue={task?.description} /></label>
       <div className="form-grid">
-        <label>Assignee<AssigneeSelect state={state} project={project.id} name="assignee" defaultValue={task?.assignee ?? TMS.defaultAssignee(state, project.id)} required /></label>
+        <label>Assignee<AssigneeSelect state={state} project={project.id} name="assignee" defaultValue={task?.assignee || ""} required /></label>
         <label>Due date<input type="date" name="due" defaultValue={task?.due || state.date} required /></label>
         <label>Status<Select name="status" values={TMS.statuses} defaultValue={task?.status || "To do"} /></label>
         <label>Priority<Select name="priority" values={TMS.priorities} defaultValue={task?.priority || "Medium"} /></label>
@@ -114,7 +113,7 @@ export function TaskView({ state, actor, task, project, canQA, back, edit, remov
       {canEdit && <button className="primary" onClick={edit}>Edit task</button>}
       {TMS.can(state, actor, "delete", project.id) && <button className="danger" onClick={remove}>Delete task</button>}
     </Heading>
-    <Tabs label="Task view" active={tab} onChange={setTab} choices={[["details", "Overview"], ["internal", "Internal updates"], ...(ticket ? [["portal", "Customer updates"]] : []), ...(child ? [["testing", "Testing"]] : []), ["activity", "Activity"]]} />
+    <Tabs label="Task view" active={tab} onChange={setTab} choices={[["details", "Overview"], ["internal", "Internal updates"], ...(ticket ? [["portal", "Customer updates"]] : [])]} />
     {tab === "details" && <Panel title="Task details">
       <dl><div><dt>Status</dt><dd><Status value={task.status} /></dd></div><div><dt>Assignee</dt><dd>{nameOf(task.assignee)}{task.assignee && !TMS.scoped(state, task.assignee, task.project) ? " · Former team member" : ""}</dd></div><div><dt>Due date</dt><dd>{formatDate(task.due)}</dd></div><div><dt>Priority</dt><dd>{task.priority}</dd></div></dl>
       {task.description && <p className="description">{task.description}</p>}
@@ -130,16 +129,6 @@ export function TaskView({ state, actor, task, project, canQA, back, edit, remov
       <p className="audience customer">Customer-facing · synced from Support Portal</p>
       {openPortal && <button onClick={() => openPortal(ticket.ticket)}>Open Portal ticket</button>}
       <ProgressHistory updates={updates.filter(entry => entry.channel === "portal")} empty="No customer updates have been posted." />
-    </Panel>}
-    {tab === "testing" && child && <Panel title="Testing progress">
-      <p>Overall outcome <Status value={child.outcome} /></p>
-      {canQA && <><p>{TMS.testCaseSummary(child).total} test cases · {nameOf(child.assignee)}</p><button onClick={() => openQA(child.id)}>Open testing details</button></>}
-    </Panel>}
-    {tab === "activity" && <Panel title="Task activity">
-      <Table columns={["Time", "Actor", "Action"]} rows={state.audit.filter(entry => entry.result === "OK" &&
-        (entry.target === task.id || (canQA && child && entry.target === child.id))).map((entry, index) => [
-        index, formatTime(entry.at), nameOf(entry.actor), entry.action,
-      ])} />
     </Panel>}
   </>;
 }
