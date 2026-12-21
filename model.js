@@ -17,7 +17,8 @@ const TMS = (() => {
     "Senior QA": ["QA", "PM", "Viewer"],
     QA: ["QA", "Viewer"]
   };
-  const allowedRoles = actor => positionRoles[people[actor]?.position] || [];
+  const allowedRoles = (actor, state) => [...(positionRoles[people[actor]?.position] || []),
+    ...Object.entries(state?.customRoles || {}).filter(([, positions]) => positions.includes(people[actor]?.position)).map(([role]) => role)];
   const legacyQaRoutes = new Map([
     ["danial", "Danial", "Person 1"], ["aina", "Aina", "Person 2"], ["sara", "Sara", "Person 3"],
     ["imran", "Imran", "Person 4"], ["admin", "Alex", "Person 5"], ["gabby", "Gabby", "Person 6"]
@@ -36,7 +37,7 @@ const TMS = (() => {
   ];
   const demoProjects = [...projects, ...sampleProjects];
   const statuses = ["To do", "In progress", "In QA", "Done"];
-  const priorities = ["Low", "Medium", "High"];
+  const priorities = ["Low", "Medium", "High", "Critical"];
   const day = 86400000;
   const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit" }).format();
   const plus = (date, days) => new Date(Date.parse(date) + days * day).toISOString().slice(0, 10);
@@ -113,6 +114,9 @@ const TMS = (() => {
     state.addedStaff ??= {};
     Object.assign(people, state.addedStaff);
     state.readGrants ??= [];
+    state.clientDetails ??= state.clients.map((name, index) => ({ id: index + 1, name, code: "C" + String(index + 1).padStart(3, "0"), active: true }));
+    state.customRoles ??= {};
+    state.notificationTemplates ??= [];
     state.disabledStaff ??= [];
     state.portal ??= { approved: ["TMS", "MBB"], tickets: [] };
     addSupportDemo(state);
@@ -130,7 +134,7 @@ const TMS = (() => {
         const priorRole = previous[actor];
         const granted = state.grants[actor]?.some(value => value === project.id || value === "customer:" + project.customer);
         if (priorRole === "none" || (!priorRole && !granted)) continue;
-        const roles = allowedRoles(actor);
+        const roles = allowedRoles(actor, state);
         team[actor] = roles.includes(priorRole) ? priorRole : roles[0];
       }
       state.projectRoles[project.id] = team;
@@ -166,6 +170,7 @@ const TMS = (() => {
   }
   const scoped = (state, actor, projectId) => !!roleFor(state, actor, projectId);
   const activeStaff = (state, actor) => Object.hasOwn(people, actor) && !state.disabledStaff.includes(actor);
+  const projectActive = (state, project) => project.active !== false && state.clientDetails.find(client => client.name === project.customer)?.active !== false;
   const staffEmail = id => people[id].email || people[id].name + "@penril.net";
   function explicitRead(state, actor, projectId) {
     const project = state.projects.find(item => item.id === projectId);
@@ -178,11 +183,13 @@ const TMS = (() => {
     const admin = people[actor]?.position === "Admin";
     if (action === "configure") return admin;
     if (action === "access teams") return admin || isPM(state, actor);
-    if (!state.projects.some(item => item.id === project)) return false;
+    const record = state.projects.find(item => item.id === project);
+    if (!record) return false;
     const role = roleFor(state, actor, project);
     if (action === "manage team") return admin || role === "PM";
     if (action === "view") return admin || !!role || isPM(state, actor) || explicitRead(state, actor, project);
-    if (action === "view QA queue") return role === "QA" || role === "PM";
+    if (action === "view QA queue") return admin || role === "QA" || role === "PM";
+    if (!projectActive(state, record)) return false;
     if (action === "qa") return role === "QA";
     return (state.permissions[admin ? "Admin" : role] || []).includes(action);
   }
@@ -194,6 +201,117 @@ const TMS = (() => {
     log(state, actor, action, target, "Role or scope does not allow this action.", "403");
     save(state);
     throw new Error("403 · Access denied. Your role and project scope must allow this action.");
+  }
+  function saveClient(state, actor, { name: value, code: inputCode, active }, previous = null) {
+    requireAccess(state, actor, "configure", "", "Clients");
+    const name = String(value || "").trim();
+    if (!name || name.length > 80 || state.clients.some(client => client !== previous && client.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Enter a unique client name of up to 80 characters.");
+    }
+    const code = String(inputCode || "").trim().toUpperCase();
+    const record = state.clientDetails.find(client => client.name === previous);
+    if (!/^[A-Z0-9-]{2,16}$/.test(code) || state.clientDetails.some(client => client !== record && client.code === code)) throw new Error("Enter a unique client code of 2 to 16 letters, numbers, or hyphens.");
+    if (previous === null) {
+      state.clients.push(name);
+      state.clientDetails.push({ id: Math.max(0, ...state.clientDetails.map(client => client.id)) + 1, name, code, active: !!active });
+    }
+    else {
+      const index = state.clients.indexOf(previous);
+      if (index === -1 || !record) throw new Error("This client no longer exists.");
+      state.clients[index] = name;
+      Object.assign(record, { name, code, active: !!active });
+      for (const project of state.projects) if (project.customer === previous) project.customer = name;
+      for (const grant of state.readGrants) if (grant.scope === "customer" && grant.target === previous) grant.target = name;
+    }
+    log(state, actor, previous === null ? "Client added" : "Client renamed", name, previous || "");
+    save(state);
+  }
+  function saveProject(state, actor, values, existingId = null) {
+    requireAccess(state, actor, "configure", "", "Projects");
+    const name = String(values.name || "").trim();
+    if (!name || name.length > 80) throw new Error("Enter a project name of up to 80 characters.");
+    if (existingId !== null) {
+      const project = state.projects.find(item => item.id === existingId);
+      if (!project) throw new Error("This project no longer exists.");
+      Object.assign(project, { name, active: !!values.active });
+      log(state, actor, "Project renamed", existingId, name);
+    } else {
+      const id = String(values.code || "").trim().toUpperCase();
+      if (!state.clientDetails.some(client => client.name === values.customer && client.active) || !/^[A-Z0-9]{2,12}$/.test(id) || state.projects.some(item => item.id === id)) {
+        throw new Error("Choose a client and enter a unique project code of 2 to 12 letters or numbers.");
+      }
+      state.projects.push({ id, name, customer: values.customer, color: "violet", active: !!values.active });
+      state.settings[id] = { gate: true, qa: "" };
+      log(state, actor, "Project added", id, name);
+    }
+    save(state);
+  }
+  function saveNotificationRule(state, actor, event, values) {
+    requireAccess(state, actor, "configure", "", "Notification rules");
+    if (!Object.hasOwn(state.rules, event) || !["assignee", "project"].includes(values.audience) || !String(values.wording || "").trim()) {
+      throw new Error("Choose a valid event and recipient, and enter message wording.");
+    }
+    const next = { ...state.rules[event], audience: values.audience, wording: values.wording.trim(), email: !!values.email, push: !!values.push };
+    if (values.template && !state.notificationTemplates.some(template => template.id === values.template)) throw new Error("Choose an existing template.");
+    next.template = values.template || "";
+    if (event === "update") next.digest = !!values.digest;
+    if (event === "due") {
+      const days = Number(values.threshold);
+      if (String(values.threshold ?? "").trim() === "" || !Number.isInteger(days) || days < 0 || days > 30) throw new Error("Enter a whole number from 0 to 30 warning days.");
+      next.threshold = days;
+    }
+    state.rules[event] = next;
+    log(state, actor, "Notification rule saved", event, next.wording);
+    save(state);
+  }
+  function saveNotificationTemplate(state, actor, values, id = null) {
+    requireAccess(state, actor, "configure", "", "Notification templates");
+    const name = values.name.trim();
+    const wording = values.wording.trim();
+    if (!name || !wording || state.notificationTemplates.some(template => template.id !== id && template.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Enter unique template name and message wording.");
+    }
+    const existing = state.notificationTemplates.find(template => template.id === id);
+    if (id && !existing) throw new Error("Template no longer exists.");
+    if (existing) Object.assign(existing, { name, wording });
+    else state.notificationTemplates.push({ id: crypto.randomUUID(), name, wording });
+    log(state, actor, "Notification template saved", name, ""); save(state);
+  }
+  function removeNotificationTemplate(state, actor, id) {
+    requireAccess(state, actor, "configure", "", "Notification templates");
+    if (Object.values(state.rules).some(rule => rule.template === id)) throw new Error("Detach this template from its notification rules before deleting it.");
+    state.notificationTemplates = state.notificationTemplates.filter(template => template.id !== id);
+    log(state, actor, "Notification template deleted", id, ""); save(state);
+  }
+  function addCustomRole(state, actor, value, positions) {
+    requireAccess(state, actor, "configure", "", "Role permissions");
+    const role = String(value || "").trim();
+    const eligible = [...new Set(positions.filter(position => position !== "Admin" && Object.hasOwn(positionRoles, position)))];
+    if (!/^[\p{L}][\p{L}\p{N} -]{1,39}$/u.test(role) || !eligible.length ||
+      Object.keys(state.permissions).some(name => name.toLowerCase() === role.toLowerCase()) || Object.hasOwn(Object.prototype, role)) {
+      throw new Error("Enter a unique role name and choose at least one eligible position.");
+    }
+    state.customRoles[role] = eligible;
+    state.permissions[role] = [];
+    log(state, actor, "Project role added", role, eligible.join(", ")); save(state);
+  }
+  function defaultAssignee(state, project) {
+    const member = state.settings[project]?.assignee;
+    return scopedAssignee(state, member, project) ? member : "";
+  }
+  function saveDefaultAssignee(state, actor, project, member) {
+    requireAccess(state, actor, "manage team", project);
+    if (member && !scopedAssignee(state, member, project)) throw new Error("Choose an active project member.");
+    state.settings[project].assignee = member || "";
+    log(state, actor, "Default assignee updated", project, people[member]?.name || "None"); save(state);
+  }
+  function renameStaff(state, actor, id, value) {
+    requireAccess(state, actor, "configure", "", "Staff access");
+    const name = String(value || "").trim();
+    if (!Object.hasOwn(people, id) || !name || name.length > 80) throw new Error("Enter a staff name of up to 80 characters.");
+    const person = { ...people[id], email: staffEmail(id), name };
+    people[id] = person; state.addedStaff[id] = person;
+    log(state, actor, "Staff name updated", id, name); save(state);
   }
   function addTeamMember(state, actor, project, member) {
     requireAccess(state, actor, "manage team", project);
@@ -252,13 +370,16 @@ const TMS = (() => {
     if (!role) throw new Error("This person is no longer on the project team.");
     const settings = state.settings[project];
     const previousQa = settings.qa;
+    const previousDefault = settings.assignee;
     delete state.projectRoles[project][member];
     if (previousQa === member) settings.qa = "";
+    if (previousDefault === member) settings.assignee = "";
     log(state, actor, "Team member removed", project, people[member].name + " · " + role);
     try { save(state); }
     catch (error) {
       state.projectRoles[project][member] = role;
       settings.qa = previousQa;
+      settings.assignee = previousDefault;
       state.audit.shift();
       throw error;
     }
@@ -267,7 +388,7 @@ const TMS = (() => {
     requireAccess(state, actor, "manage team", project);
     const team = state.projectRoles[project] || {};
     for (const [member, role] of Object.entries(changes)) {
-      if (!scoped(state, member, project) || !allowedRoles(member).includes(role)) {
+      if (!scoped(state, member, project) || !allowedRoles(member, state).includes(role)) {
         log(state, actor, "manage team", project, "The member or role is not eligible for this project.", "403");
         save(state);
         throw new Error("403 · Choose an existing team member and a role allowed by their position.");
@@ -290,7 +411,7 @@ const TMS = (() => {
       !(type === "update" && !forcedRecipient && id === actor));
     for (const recipient of recipients) {
       state.outbox.unshift({ id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36), recipient, task: task.id, project: task.project, type, channels,
-        mode: type === "update" && rule.digest && !forcedRecipient ? "Digest" : "Immediate", wording: rule.wording, detail, date: state.date, read: false });
+        mode: type === "update" && rule.digest && !forcedRecipient ? "Digest" : "Immediate", wording: state.notificationTemplates.find(template => template.id === rule.template)?.wording || rule.wording, detail, date: state.date, read: false });
     }
   }
   const childOf = (state, task) => state.tasks.find(item => item.parent === task.id);
@@ -348,7 +469,7 @@ const TMS = (() => {
     save(state);
   }
   function requirePortalScope(state, action, project) {
-    if (state.portal.approved.includes(project) && state.projects.some(p => p.id === project)) return;
+    if (state.portal.approved.includes(project) && state.projects.some(p => p.id === project && projectActive(state, p))) return;
     log(state, "support-portal", action, project, "Project is outside the service scope.", "403");
     save(state);
     throw new Error("403 · Support Portal is not approved for this project.");
@@ -365,7 +486,7 @@ const TMS = (() => {
       if (!state.tasks.some(task => task.id === existing.task)) throw new Error("The linked task was deleted. Review the ticket link before retrying.");
       return { link: existing, replay: true };
     }
-    const task = putTask(state, "support-portal", project, { ...values, status: "To do", priority: "Medium" });
+    const task = putTask(state, "support-portal", project, { ...values, assignee: values.assignee || defaultAssignee(state, project), status: "To do", priority: "Medium" });
     const link = { ticket, project, task: task.id, closed: false };
     state.portal.tickets.push(link);
     send(state, "assignment", task, "support-portal", task.title);
@@ -556,7 +677,7 @@ const TMS = (() => {
     }
     save(state);
   }
-  return { people, positionRoles, allowedRoles, statuses, priorities, portalUpdateTypes, today, plus, daysUntil, seed, load, save, roleFor, scoped, activeStaff, staffEmail, explicitRead, can, log, requireAccess, addTeamMember, addStaff, changeStaffAccess, changeReadGrant, removeTeamMember, saveTeamRoles, childOf, saveTask, claimQA, savePortalScope, createPortalTask, closePortalTask, canPostPortalUpdate, addProgressUpdate, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
+  return { people, positionRoles, allowedRoles, statuses, priorities, portalUpdateTypes, today, plus, daysUntil, seed, load, save, roleFor, scoped, activeStaff, projectActive, staffEmail, explicitRead, can, log, requireAccess, saveClient, saveProject, saveNotificationRule, saveNotificationTemplate, removeNotificationTemplate, addCustomRole, defaultAssignee, saveDefaultAssignee, renameStaff, addTeamMember, addStaff, changeStaffAccess, changeReadGrant, removeTeamMember, saveTeamRoles, childOf, saveTask, claimQA, savePortalScope, createPortalTask, closePortalTask, canPostPortalUpdate, addProgressUpdate, testCaseSummary, recordTestCaseResult, recordQA, importTestCases, removeTask, reminders };
 })();
 
 export default TMS;
