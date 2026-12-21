@@ -27,22 +27,26 @@ npm.cmd run dev:api
 
 Open the local Vite URL, normally `http://127.0.0.1:5173/`. Sign in with the demo passkey. Raju sees seven projects and Hong sees Task Management Rollout. The same project scope applies in the Tasks dropdown. Use `npm.cmd run dev` or open the offline HTML for the local-data prototype.
 
+The prototype backend listens on port 8081 and Vite uses that port by default. If you run the backend on a different port, set `TMS_API_PORT` to that port in the Vite terminal before starting `npm.cmd run dev:api`.
+
 ## Try the endpoint directly
 
 ```powershell
-curl.exe -i -H "X-TMS-Demo-User: sara" http://127.0.0.1:8080/projects
-curl.exe -i -H "X-TMS-Demo-User: no-projects" http://127.0.0.1:8080/projects
-curl.exe -i http://127.0.0.1:8080/projects
+curl.exe -i -H "X-TMS-Demo-User: hong" http://127.0.0.1:8081/projects
+curl.exe -i -H "X-TMS-Demo-User: no-projects" http://127.0.0.1:8081/projects
+curl.exe -i http://127.0.0.1:8081/projects
 ```
 
 These requests return Hong's project, an empty array, and HTTP 401 respectively. The response fields are `id`, `code`, `name`, `customerName`, and `active`. Identifiers match the frontend seed data for this trial.
 
+Use the lowercase display name as the seeded demo staff ID. The IDs are `ali`, `abu`, `hong`, `keevan`, `raju`, and `hajar`. A task assigned to Ali returns `assigneeId: "ali"` and `assigneeName: "Ali"`.
+
 ## List tasks for one project
 
 ```powershell
-curl.exe -i -H "X-TMS-Demo-User: sara" "http://127.0.0.1:8080/projects/TMS/tasks?page=0&size=5"
-curl.exe -i -H "X-TMS-Demo-User: admin" "http://127.0.0.1:8080/projects/TMS/tasks?status=In%20progress&assignee=danial"
-curl.exe -i -H "X-TMS-Demo-User: sara" http://127.0.0.1:8080/projects/MBB/tasks
+curl.exe -i -H "X-TMS-Demo-User: hong" "http://127.0.0.1:8081/projects/TMS/tasks?page=0&size=5"
+curl.exe -i -H "X-TMS-Demo-User: raju" "http://127.0.0.1:8081/projects/TMS/tasks?status=In%20progress&assignee=ali"
+curl.exe -i -H "X-TMS-Demo-User: hong" http://127.0.0.1:8081/projects/MBB/tasks
 ```
 
 The response contains `items`, zero-based `page`, `size`, `totalItems`, and `totalPages`. The default page size is 20 and the maximum is 100. Optional filters are `status`, `assignee` (demo staff ID), `priority`, and `search`. Tasks sort by descending priority, earliest due date, then ID. An empty result returns HTTP 200 with an empty `items` array.

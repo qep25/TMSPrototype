@@ -30,11 +30,11 @@ class ProjectsController {
         new Project("BSN", "BSN", "Reconciliation Support", "BSN", true),
         new Project("AGRO", "AGRO", "Core Banking Support", "Agro", true)
     );
-    private static final Set<String> ALL_PROJECTS_USERS = Set.of("admin", "danial", "gabby");
+    private static final Set<String> ALL_PROJECTS_USERS = Set.of("raju", "ali", "hajar");
     private static final Map<String, Set<String>> SCOPED_USERS = Map.of(
-        "aina", Set.of("TMS", "MOB", "MBB", "CAS", "BSN", "AGRO"),
-        "sara", Set.of("TMS"),
-        "imran", Set.of("TMS"),
+        "abu", Set.of("TMS", "MOB", "MBB", "CAS", "BSN", "AGRO"),
+        "hong", Set.of("TMS"),
+        "keevan", Set.of("TMS"),
         "no-projects", Set.of()
     );
 

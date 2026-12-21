@@ -10,26 +10,26 @@ import java.util.Map;
 final class MockTasks {
     private static final LocalDate DEMO_DATE = LocalDate.now(ZoneId.of("Asia/Kuala_Lumpur"));
     private static final Map<String, String> STAFF = Map.of(
-        "danial", "Ali", "aina", "Abu", "admin", "Raju", "gabby", "Hajar"
+        "ali", "Ali", "abu", "Abu", "hong", "Hong", "keevan", "Keevan", "raju", "Raju", "hajar", "Hajar"
     );
     private static final List<String> PRIORITIES = List.of("Low", "Medium", "High", "Critical");
     private static final List<Task> TASKS = List.of(
-        task("TMS-101", "TMS", "Design mobile notification inbox test", "To do", "Medium", "danial", 5),
-        task("TMS-102", "TMS", "Define project scope permissions", "To do", "High", "aina", 2),
-        task("TMS-103", "TMS", "Build task board filters", "In progress", "High", "danial", 1),
-        task("TMS-104", "TMS", "Review admin console layout", "In progress", "Medium", "danial", -1),
-        task("TMS-105", "TMS", "Validate task closure workflow", "In QA", "High", "aina", 3),
-        task("TMS-106", "TMS", "Set up shared design tokens", "Done", "Low", "danial", -3),
-        task("TMS-107", "TMS", "Map assignment notification events", "Done", "Medium", "aina", -2),
-        task("MOB-109", "MOB", "Review navigation on mobile", "To do", "Medium", "aina", 4),
-        task("OPS-110", "OPS", "Review operations dashboard", "To do", "Medium", "admin", 6),
-        task("MBB-111", "MBB", "Review the monthly service report", "To do", "Medium", "danial", 4),
-        task("CAS-112", "CAS", "Triage assigned CAS case", "To do", "Medium", "danial", 4),
-        task("MBB-113", "MBB", "Prepare the team's weekly review", "To do", "Medium", "gabby", 4),
-        task("BSN-114", "BSN", "Review open support items", "To do", "Medium", "aina", 4),
-        task("AGRO-115", "AGRO", "Follow up on the support handover", "To do", "Medium", "aina", 4),
-        task("CAS-116", "CAS", "Confirm case ownership", "To do", "Medium", "aina", 4),
-        task("MBB-117", "MBB", "Investigate delayed DuitNow settlement reconciliation", "In progress", "High", "aina", 1)
+        task("TMS-101", "TMS", "Design mobile notification inbox template", "To do", "Medium", "ali", 5),
+        task("TMS-102", "TMS", "Define project scope permissions", "To do", "High", "abu", 2),
+        task("TMS-103", "TMS", "Build task board filters", "In progress", "High", "ali", 1),
+        task("TMS-104", "TMS", "Review admin console layout", "In progress", "Medium", "ali", -1),
+        task("TMS-105", "TMS", "Validate task closure workflow", "In QA", "High", "abu", 3),
+        task("TMS-106", "TMS", "Set up shared design tokens", "Done", "Low", "ali", -3),
+        task("TMS-107", "TMS", "Map assignment notification events", "Done", "Medium", "abu", -2),
+        task("MOB-109", "MOB", "Review navigation on mobile", "To do", "Medium", "abu", 4),
+        task("OPS-110", "OPS", "Review operations dashboard", "To do", "Medium", "raju", 6),
+        task("MBB-111", "MBB", "Review the monthly service report", "To do", "Medium", "ali", 4),
+        task("CAS-112", "CAS", "Triage assigned CAS case", "To do", "Medium", "ali", 4),
+        task("MBB-113", "MBB", "Prepare the team's weekly review", "To do", "Medium", "hajar", 4),
+        task("BSN-114", "BSN", "Review open support items", "To do", "Medium", "abu", 4),
+        task("AGRO-115", "AGRO", "Follow up on the support handover", "To do", "Medium", "abu", 4),
+        task("CAS-116", "CAS", "Confirm case ownership", "To do", "Medium", "abu", 4),
+        task("MBB-117", "MBB", "Investigate delayed DuitNow settlement reconciliation", "In progress", "High", "abu", 1)
     );
 
     static Page list(ProjectsController.Project project, int page, int size, String status, String assignee, String priority, String search) {
